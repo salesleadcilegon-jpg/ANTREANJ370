@@ -1,5 +1,5 @@
-import { createApiApp } from '../src/server/app';
+import { createApiHandler } from '../src/server/app';
 
-const app = createApiApp();
+const handler = createApiHandler();
 
-export default app;
+export default handler;

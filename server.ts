@@ -3,12 +3,21 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { createApiApp } from './src/server/app';
+import { createApiHandler } from './src/server/app';
 
 const PORT = Number(process.env.PORT ?? 3000);
 
 async function startServer() {
-  const app = createApiApp();
+  const app = express();
+  const apiHandler = createApiHandler();
+
+  app.use((req, res, next) => {
+    if (req.url?.startsWith('/api/')) {
+      void apiHandler(req, res);
+      return;
+    }
+    next();
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

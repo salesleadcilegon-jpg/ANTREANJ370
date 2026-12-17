@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { NextFunction, Request, Response } from 'express';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AuthSessionUser, UserRole } from '../types/buddyQueue';
 
 const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
@@ -73,29 +73,49 @@ export function verifyAuthToken(token: string): SignedTokenPayload | null {
   }
 }
 
-export interface AuthenticatedRequest extends Request {
+export interface AuthenticatedRequest extends IncomingMessage {
+  body?: unknown;
   authUser?: SignedTokenPayload;
 }
 
-export function extractBearerUser(req: AuthenticatedRequest): SignedTokenPayload | null {
-  const authHeader = req.headers.authorization;
+export function extractBearerUser(req: IncomingMessage): SignedTokenPayload | null {
+  const rawHeader = req.headers.authorization;
+  const authHeader = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const token = authHeader.slice(7).trim();
   return verifyAuthToken(token);
 }
 
-export function requireRole(...allowedRoles: UserRole[]) {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    const user = extractBearerUser(req);
-    if (!user) {
-      res.status(401).json({ ok: false, code: 'UNAUTHORIZED', error: 'Silakan login terlebih dahulu untuk melakukan aksi ini.' });
-      return;
-    }
-    if (!allowedRoles.includes(user.role)) {
-      res.status(403).json({ ok: false, code: 'FORBIDDEN', error: `Akses ditolak untuk peran ${user.role}.` });
-      return;
-    }
-    req.authUser = user;
-    next();
-  };
+export function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  const json = JSON.stringify(payload);
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(json);
+}
+
+export function authenticateRoles(
+  req: AuthenticatedRequest,
+  res: ServerResponse,
+  ...allowedRoles: UserRole[]
+): SignedTokenPayload | null {
+  const user = extractBearerUser(req);
+  if (!user) {
+    sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHORIZED',
+      error: 'Silakan login terlebih dahulu untuk melakukan aksi ini.',
+    });
+    return null;
+  }
+  if (!allowedRoles.includes(user.role)) {
+    sendJson(res, 403, {
+      ok: false,
+      code: 'FORBIDDEN',
+      error: `Akses ditolak untuk peran ${user.role}.`,
+    });
+    return null;
+  }
+  req.authUser = user;
+  return user;
 }
