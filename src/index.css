@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-body: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --bg-canvas: #16261B;
+    --bg-surface: #233A2B;
+    --text-cream: #EADBBF;
+    --accent-vermilion: #FF3B1A;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: #16261B;
+    color: #EADBBF;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.glass-sidebar {
+  background: linear-gradient(
+    165deg,
+    rgba(35, 58, 43, 0.90) 0%,
+    rgba(22, 38, 27, 0.94) 60%,
+    rgba(17, 30, 21, 0.96) 100%
+  );
+  border: 1px solid rgba(234, 219, 191, 0.20);
+  box-shadow:
+    0 24px 48px -12px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(234, 219, 191, 0.24);
+}
+
+.glass-panel {
+  background: linear-gradient(
+    160deg,
+    rgba(35, 58, 43, 0.88) 0%,
+    rgba(24, 42, 30, 0.94) 100%
+  );
+  border: 1px solid rgba(234, 219, 191, 0.16);
+  box-shadow:
+    0 18px 40px -14px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(234, 219, 191, 0.16);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #16261B;
+}
+::-webkit-scrollbar-thumb {
+  background: #2E4B38;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #FF3B1A;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

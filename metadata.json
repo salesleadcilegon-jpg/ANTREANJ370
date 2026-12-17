@@ -1,0 +1,8 @@
+{
+  "name": "BUDDY QUEUE — Smart Retail Service Management",
+  "description": "Informa Cilegon Center Mall SMT daily buddy queue, fixed entrance rotation, 3D live display, audio announcements, and 22:10 WIB closing management system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

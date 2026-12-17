@@ -1,0 +1,218 @@
+{
+  "db": {
+    "settings": {
+      "storeName": "Informa Cilegon Center Mall",
+      "closingTimeWib": "22:10",
+      "nextDispatchIndex": 0,
+      "systemStatus": "OPEN",
+      "reportStatus": "IN_PROGRESS",
+      "operationalDate": "2026-12-17",
+      "lastClosingTimestamp": null,
+      "slots": [
+        {
+          "slotCode": "L1-A",
+          "floor": 1,
+          "entranceName": "Gate Entrance 1, Floor 1",
+          "shortLabel": "Lantai 1 · Pos A",
+          "active": true
+        },
+        {
+          "slotCode": "L1-B",
+          "floor": 1,
+          "entranceName": "Gate Entrance 1, Floor 1",
+          "shortLabel": "Lantai 1 · Pos B",
+          "active": true
+        },
+        {
+          "slotCode": "L2-A",
+          "floor": 2,
+          "entranceName": "Gate Entrance 2, Floor 2",
+          "shortLabel": "Lantai 2 · Pos A",
+          "active": true
+        }
+      ]
+    },
+    "smtMaster": [
+      {
+        "employeeId": "SMT-101",
+        "smtName": "Rizky Pratama",
+        "photoUrl": "/src/assets/images/smt_rizky_portrait_1797516624465.jpg",
+        "activeStatus": "ACTIVE",
+        "role": "LEAD_SMT",
+        "specialty": "Living & Sofa Specialist"
+      },
+      {
+        "employeeId": "SMT-102",
+        "smtName": "Nadia Kusuma",
+        "photoUrl": "/src/assets/images/smt_nadia_portrait_1797516627407.jpg",
+        "activeStatus": "ACTIVE",
+        "role": "SENIOR_SMT",
+        "specialty": "Dining & Kitchen Design"
+      },
+      {
+        "employeeId": "SMT-103",
+        "smtName": "Fajar Ramadhan",
+        "photoUrl": "/src/assets/images/smt_fajar_portrait_1797516628524.jpg",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Mattress & Bedroom"
+      },
+      {
+        "employeeId": "SMT-104",
+        "smtName": "Siti Rahmawati",
+        "photoUrl": "/src/assets/images/smt_siti_portrait_1797516628817.jpg",
+        "activeStatus": "ACTIVE",
+        "role": "SENIOR_SMT",
+        "specialty": "Ashley & Nordia Collection"
+      },
+      {
+        "employeeId": "SMT-105",
+        "smtName": "Bagas Saputra",
+        "photoUrl": "/src/assets/images/smt_bagas_portrait_1797516628001.jpg",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Home Organizer & Decor"
+      },
+      {
+        "employeeId": "SMT-106",
+        "smtName": "Dewi Lestari",
+        "photoUrl": "/src/assets/images/smt_dewi_portrait_1797516630924.jpg",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Table & Cabinet Series"
+      },
+      {
+        "employeeId": "SMT-107",
+        "smtName": "Andika Wijaya",
+        "photoUrl": "",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Commercial & Office Furn"
+      },
+      {
+        "employeeId": "SMT-108",
+        "smtName": "Putri Maharani",
+        "photoUrl": "",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Kids Space & KELS"
+      }
+    ],
+    "dailyQueue": [
+      {
+        "queueId": "Q-2026-12-17-001",
+        "date": "2026-12-17",
+        "employeeId": "SMT-101",
+        "smtName": "Rizky Pratama",
+        "queueNumber": 1,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-002",
+        "date": "2026-12-17",
+        "employeeId": "SMT-102",
+        "smtName": "Nadia Kusuma",
+        "queueNumber": 2,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-003",
+        "date": "2026-12-17",
+        "employeeId": "SMT-103",
+        "smtName": "Fajar Ramadhan",
+        "queueNumber": 3,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-004",
+        "date": "2026-12-17",
+        "employeeId": "SMT-104",
+        "smtName": "Siti Rahmawati",
+        "queueNumber": 4,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-005",
+        "date": "2026-12-17",
+        "employeeId": "SMT-105",
+        "smtName": "Bagas Saputra",
+        "queueNumber": 5,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-006",
+        "date": "2026-12-17",
+        "employeeId": "SMT-106",
+        "smtName": "Dewi Lestari",
+        "queueNumber": 6,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-007",
+        "date": "2026-12-17",
+        "employeeId": "SMT-107",
+        "smtName": "Andika Wijaya",
+        "queueNumber": 7,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      },
+      {
+        "queueId": "Q-2026-12-17-008",
+        "date": "2026-12-17",
+        "employeeId": "SMT-108",
+        "smtName": "Putri Maharani",
+        "queueNumber": 8,
+        "queueStatus": "WAITING",
+        "createdAt": "2026-12-17T21:50:44+07:00",
+        "updatedAt": "2026-12-17T21:50:44+07:00"
+      }
+    ],
+    "buddySessions": [],
+    "transactions": [],
+    "dailyReports": [],
+    "auditLog": [
+      {
+        "id": "AUD-MXROFF85-1-MO7S",
+        "timestamp": "2026-12-17T21:50:44+07:00",
+        "user": "SYSTEM",
+        "action": "INITIALIZE_DAILY_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "Date=2026-12-17, SMT=8, Rotation=L1-A"
+      }
+    ],
+    "announcements": [
+      {
+        "eventId": "ANN-2026-12-17-001",
+        "sequence": 1,
+        "employeeId": "SMT-101",
+        "smtName": "Rizky Pratama",
+        "entrance": "Gate Entrance 1, Floor 1",
+        "floor": 1,
+        "standbySlot": "L1-A",
+        "message": "Kepada Rizky Pratama, agar bersiap untuk menyambut customer di entrance utama.",
+        "createdAt": "2026-12-17T21:50:44+07:00"
+      }
+    ],
+    "processedOpIds": [],
+    "nextQueueSequence": 9,
+    "announcementSequence": 2,
+    "stateVersion": 1
+  },
+  "credentials": {
+    "adminPasscodeHash": null,
+    "smtPinHashes": {}
+  }
+}

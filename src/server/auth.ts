@@ -1,0 +1,101 @@
+import crypto from 'node:crypto';
+import type { NextFunction, Request, Response } from 'express';
+import type { AuthSessionUser, UserRole } from '../types/buddyQueue';
+
+const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSigningSecret(): string {
+  return process.env.SESSION_SECRET || process.env.GAS_SHARED_SECRET || EPHEMERAL_SIGNING_SECRET;
+}
+
+export function hashPasscode(passcode: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPasscodeHash(passcode: string, storedHash: string): boolean {
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex) return false;
+  const derived = crypto.scryptSync(passcode, salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+export function verifyEnvAdminPasscode(passcode: string): boolean {
+  const envPass = process.env.ADMIN_PASSCODE?.trim();
+  if (!envPass) return false;
+  const a = Buffer.from(passcode);
+  const b = Buffer.from(envPass);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export interface SignedTokenPayload extends AuthSessionUser {
+  iat: number;
+  exp: number;
+}
+
+export function signAuthToken(user: AuthSessionUser): string {
+  const now = Math.floor(Date.now() / 1000);
+  const payload: SignedTokenPayload = {
+    ...user,
+    iat: now,
+    exp: now + 60 * 60 * 16, // 16h shift
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyAuthToken(token: string): SignedTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(encoded)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SignedTokenPayload;
+    if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export interface AuthenticatedRequest extends Request {
+  authUser?: SignedTokenPayload;
+}
+
+export function extractBearerUser(req: AuthenticatedRequest): SignedTokenPayload | null {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  return verifyAuthToken(token);
+}
+
+export function requireRole(...allowedRoles: UserRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const user = extractBearerUser(req);
+    if (!user) {
+      res.status(401).json({ ok: false, code: 'UNAUTHORIZED', error: 'Silakan login terlebih dahulu untuk melakukan aksi ini.' });
+      return;
+    }
+    if (!allowedRoles.includes(user.role)) {
+      res.status(403).json({ ok: false, code: 'FORBIDDEN', error: `Akses ditolak untuk peran ${user.role}.` });
+      return;
+    }
+    req.authUser = user;
+    next();
+  };
+}

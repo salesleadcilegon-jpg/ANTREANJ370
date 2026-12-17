@@ -1,0 +1,233 @@
+import type {
+  AuthSessionUser,
+  PublicQueueSnapshot,
+  SmtMasterRecord,
+  StandbySlotConfig,
+} from '../types/buddyQueue';
+
+let authTokenMemory: string | null = null;
+
+export function setAuthToken(token: string | null): void {
+  authTokenMemory = token;
+}
+
+export function getAuthToken(): string | null {
+  return authTokenMemory;
+}
+
+export function createOpId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now()}-${rand}`;
+}
+
+async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers ?? {});
+  if (!headers.has('Content-Type') && options.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (authTokenMemory) {
+    headers.set('Authorization', `Bearer ${authTokenMemory}`);
+  }
+
+  const res = await fetch(url, { ...options, headers });
+  const data = (await res.json().catch(() => ({}))) as T & { ok?: boolean; error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Request gagal (${res.status})`);
+  }
+  return data;
+}
+
+export interface AuthStatusResponse {
+  ok: boolean;
+  adminClaimed: boolean;
+  hasEnvAdmin: boolean;
+  claimedSmtIds: string[];
+  user: AuthSessionUser;
+}
+
+export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
+  return apiFetch<AuthStatusResponse>('/api/auth/status');
+}
+
+export async function claimAdminPasscode(passcode: string): Promise<{
+  ok: boolean;
+  token: string;
+  user: AuthSessionUser;
+}> {
+  const res = await apiFetch<{ ok: boolean; token: string; user: AuthSessionUser }>(
+    '/api/auth/claim-admin',
+    {
+      method: 'POST',
+      body: JSON.stringify({ passcode }),
+    },
+  );
+  setAuthToken(res.token);
+  return res;
+}
+
+export async function loginWithRole(params: {
+  role: 'ADMIN' | 'SMT' | 'DISPLAY';
+  passcode?: string;
+  employeeId?: string;
+}): Promise<{ ok: boolean; token: string; user: AuthSessionUser }> {
+  const res = await apiFetch<{ ok: boolean; token: string; user: AuthSessionUser }>(
+    '/api/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  );
+  setAuthToken(res.token);
+  return res;
+}
+
+export async function fetchSnapshot(): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/state');
+  return res.snapshot;
+}
+
+export async function apiStartBuddy(employeeId: string, opId?: string): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/buddy/start', {
+    method: 'POST',
+    body: JSON.stringify({ employeeId, opId: opId ?? createOpId('START') }),
+  });
+  return res.snapshot;
+}
+
+export async function apiCompleteBuddy(params: {
+  sessionId: string;
+  outcome: 'SUCCESS' | 'NO_TRANSACTION';
+  transactionValue?: number;
+  opId?: string;
+}): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/buddy/complete', {
+    method: 'POST',
+    body: JSON.stringify({
+      ...params,
+      opId: params.opId ?? createOpId('END'),
+    }),
+  });
+  return res.snapshot;
+}
+
+export async function apiTogglePause(employeeId: string, action: 'PAUSE' | 'RESUME'): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/queue/pause', {
+    method: 'POST',
+    body: JSON.stringify({ employeeId, action }),
+  });
+  return res.snapshot;
+}
+
+export async function apiCancelBuddy(sessionId: string, reason: string): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/buddy/cancel', {
+    method: 'POST',
+    body: JSON.stringify({ sessionId, reason }),
+  });
+  return res.snapshot;
+}
+
+export async function apiCorrectTransaction(
+  transactionId: string,
+  newValue: number,
+  reason: string,
+): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/transactions/correct', {
+    method: 'POST',
+    body: JSON.stringify({ transactionId, newValue, reason }),
+  });
+  return res.snapshot;
+}
+
+export async function apiMoveQueue(
+  employeeId: string,
+  direction: 'UP' | 'DOWN' | 'TAIL',
+): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/queue/move', {
+    method: 'POST',
+    body: JSON.stringify({ employeeId, direction }),
+  });
+  return res.snapshot;
+}
+
+export async function apiRegisterSmtToQueue(employeeId: string): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/queue/register', {
+    method: 'POST',
+    body: JSON.stringify({ employeeId }),
+  });
+  return res.snapshot;
+}
+
+export async function apiUpsertSmt(
+  smt: SmtMasterRecord,
+  resetPin?: string,
+): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/smt', {
+    method: 'POST',
+    body: JSON.stringify({ smt, resetPin }),
+  });
+  return res.snapshot;
+}
+
+export async function apiUpdateSettings(params: {
+  closingTimeWib?: string;
+  slots?: StandbySlotConfig[];
+}): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/settings', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  return res.snapshot;
+}
+
+export async function apiCloseDaily(): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/close-daily', {
+    method: 'POST',
+  });
+  return res.snapshot;
+}
+
+export async function apiNewOperationalDay(): Promise<PublicQueueSnapshot> {
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/new-day', {
+    method: 'POST',
+  });
+  return res.snapshot;
+}
+
+export async function apiSynthesizeVoiceOver(
+  text: string,
+  voice: 'Kore' | 'Zephyr' | 'Puck' = 'Kore',
+): Promise<{ ok: boolean; audioBase64: string; mimeType: string; cached: boolean }> {
+  return apiFetch<{ ok: boolean; audioBase64: string; mimeType: string; cached: boolean }>('/api/tts', {
+    method: 'POST',
+    body: JSON.stringify({ text, voice }),
+  });
+}
+
+export async function apiDownloadXlsxTemplate(): Promise<void> {
+  const headers = new Headers();
+  if (authTokenMemory) headers.set('Authorization', `Bearer ${authTokenMemory}`);
+  const res = await fetch('/api/admin/download-xlsx', { headers });
+  if (!res.ok) throw new Error(`Gagal mengunduh file spreadsheet (${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'BUDDY_QUEUE_Informa_Cilegon.xlsx';
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function apiFetchGasCode(): Promise<string> {
+  const headers = new Headers();
+  if (authTokenMemory) headers.set('Authorization', `Bearer ${authTokenMemory}`);
+  const res = await fetch('/api/admin/download-gas-code', { headers });
+  if (!res.ok) throw new Error(`Gagal mengambil file Code.gs (${res.status})`);
+  return res.text();
+}
+
+export async function apiTestGasSync(gasUrl: string, secret?: string): Promise<{ ok: boolean; syncedAt?: string }> {
+  return apiFetch<{ ok: boolean; syncedAt?: string }>('/api/admin/test-gas', {
+    method: 'POST',
+    body: JSON.stringify({ gasUrl, secret }),
+  });
+}
