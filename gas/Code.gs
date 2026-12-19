@@ -222,6 +222,27 @@ function doPost(e) {
       return jsonResponse_({ ok: true, rows: rows, spreadsheetUrl: ss.getUrl(), syncedAt: getWibNow_().isoWib });
     }
 
+    if (payload.action === 'READ_ALL') {
+      var allData = {};
+      Object.keys(SHEETS_SCHEMA).forEach(function (name) {
+        var sh = ss.getSheetByName(name);
+        if (!sh || sh.getLastRow() === 0) {
+          allData[name] = [];
+          return;
+        }
+        var width = SHEETS_SCHEMA[name].length;
+        var vals = sh.getRange(1, 1, sh.getLastRow(), Math.max(width, sh.getLastColumn())).getValues();
+        allData[name] = vals.map(function (row) {
+          return row.slice(0, width).map(function (cell) {
+            return cell instanceof Date
+              ? Utilities.formatDate(cell, TIMEZONE, "yyyy-MM-dd'T'HH:mm:ss+07:00")
+              : String(cell === null || cell === undefined ? '' : cell).trim();
+          });
+        });
+      });
+      return jsonResponse_({ ok: true, data: allData, spreadsheetUrl: ss.getUrl(), syncedAt: getWibNow_().isoWib });
+    }
+
     if (payload.action === 'SYNC_SNAPSHOT') {
       syncSnapshotToSheets_(ss, payload.db);
       return jsonResponse_({ ok: true, syncedAt: getWibNow_().isoWib });
@@ -242,14 +263,19 @@ function doPost(e) {
 function syncSnapshotToSheets_(ss, db) {
   if (!db) return;
 
-  var settingsSheet = ss.getSheetByName('SYSTEM_SETTINGS');
-  setSetting_(settingsSheet, 'store_name', db.settings.storeName);
-  setSetting_(settingsSheet, 'closing_time_wib', db.settings.closingTimeWib);
-  setSetting_(settingsSheet, 'next_dispatch_index', String(db.settings.nextDispatchIndex));
-  setSetting_(settingsSheet, 'system_status', db.settings.systemStatus);
-  setSetting_(settingsSheet, 'report_status', db.settings.reportStatus);
-  setSetting_(settingsSheet, 'operational_date', db.settings.operationalDate);
-  setSetting_(settingsSheet, 'last_closing_timestamp', db.settings.lastClosingTimestamp || '');
+  overwriteSheetRows_(
+    ss.getSheetByName('SYSTEM_SETTINGS'),
+    SHEETS_SCHEMA.SYSTEM_SETTINGS,
+    [
+      ['store_name', db.settings.storeName],
+      ['closing_time_wib', db.settings.closingTimeWib],
+      ['next_dispatch_index', String(db.settings.nextDispatchIndex)],
+      ['system_status', db.settings.systemStatus],
+      ['report_status', db.settings.reportStatus],
+      ['operational_date', db.settings.operationalDate],
+      ['last_closing_timestamp', db.settings.lastClosingTimestamp || ''],
+    ]
+  );
 
   overwriteSheetRows_(
     ss.getSheetByName('SMT_MASTER'),

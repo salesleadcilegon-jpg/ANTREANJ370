@@ -15,19 +15,19 @@ interface Button3DProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'o
 const VARIANT_CLASSES: Record<Button3DVariant, string> = {
   // Primary Action: Vibrant Vermilion #FF3B1A
   emerald:
-    'bg-gradient-to-b from-[#FF5436] to-[#FF3B1A] text-white font-bold border border-[#EADBBF]/30 shadow-[0_6px_0_0_#9B1F0B,0_14px_26px_-6px_rgba(255,59,26,0.45)] hover:from-[#FF684D] hover:to-[#FF4929] active:shadow-[0_1px_0_0_#9B1F0B]',
+    'bg-gradient-to-b from-[#FF5436] to-[#FF3B1A] text-white font-bold border border-[#FF8D78]/40 shadow-[0_5px_0_0_#A6240D,0_12px_22px_-6px_rgba(255,59,26,0.38)] hover:from-[#FF684D] hover:to-[#FF4929] active:shadow-[0_1px_0_0_#A6240D]',
   // Secondary Deep Pine Surface #233A2B with #EADBBF Cream Text
   navy:
-    'bg-gradient-to-b from-[#2E4B38] to-[#233A2B] text-[#EADBBF] font-semibold border border-[#EADBBF]/20 shadow-[0_5px_0_0_#101C14,0_10px_20px_-6px_rgba(0,0,0,0.55)] hover:from-[#375943] hover:to-[#294433] active:shadow-[0_1px_0_0_#101C14]',
-  // Warm Cream #EADBBF button with dark pine text
+    'bg-gradient-to-b from-[#2E4B38] to-[#233A2B] text-[#EADBBF] font-semibold border border-[#192B20] shadow-[0_5px_0_0_#132219,0_10px_18px_-6px_rgba(35,58,43,0.32)] hover:from-[#375943] hover:to-[#294433] active:shadow-[0_1px_0_0_#132219]',
+  // Warm Ivory button with Deep Pine #233A2B ink (high contrast on #EADBBF)
   amber:
-    'bg-gradient-to-b from-[#F5E8CE] to-[#EADBBF] text-[#16261B] font-bold border border-white/40 shadow-[0_5px_0_0_#9F8F72,0_10px_20px_-6px_rgba(234,219,191,0.28)] hover:from-[#FAF0DB] hover:to-[#EFE1C6] active:shadow-[0_1px_0_0_#9F8F72]',
+    'bg-gradient-to-b from-[#FFF9EE] to-[#F3E8D4] text-[#233A2B] font-bold border border-[#233A2B]/22 shadow-[0_4px_0_0_#B9A787,0_10px_18px_-6px_rgba(35,58,43,0.16)] hover:from-white hover:to-[#F6ECDA] active:shadow-[0_1px_0_0_#B9A787]',
   // Alert / Closing
   crimson:
-    'bg-gradient-to-b from-[#FF4C2E] to-[#C8230B] text-white font-bold border border-[#EADBBF]/25 shadow-[0_5px_0_0_#6B1105,0_10px_20px_-6px_rgba(255,59,26,0.38)] hover:from-[#FF6247] hover:to-[#D9290E] active:shadow-[0_1px_0_0_#6B1105]',
-  // Glass Ghost
+    'bg-gradient-to-b from-[#FF4C2E] to-[#C8230B] text-white font-bold border border-[#FF9988]/30 shadow-[0_5px_0_0_#7A1506,0_10px_18px_-6px_rgba(200,35,11,0.32)] hover:from-[#FF6247] hover:to-[#D9290E] active:shadow-[0_1px_0_0_#7A1506]',
+  // Light Glass Ghost for Cream Background
   ghost:
-    'bg-[#233A2B]/80 text-[#EADBBF] font-medium border border-[#EADBBF]/18 shadow-[0_3px_0_0_#0E1912] hover:bg-[#2C4836] hover:border-[#FF3B1A]/50 active:shadow-[0_1px_0_0_#0E1912]',
+    'bg-[#F6EEE0]/90 text-[#233A2B] font-semibold border border-[#233A2B]/22 shadow-[0_3px_0_0_rgba(35,58,43,0.16)] hover:bg-white hover:border-[#FF3B1A]/60 active:shadow-[0_1px_0_0_rgba(35,58,43,0.16)]',
 };
 
 const SIZE_CLASSES = {
@@ -60,7 +60,7 @@ export function Button3D({
     >
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/45 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/55 to-transparent"
       />
       {loading ? (
         <Loader2 className="w-4 h-4 animate-spin shrink-0" />

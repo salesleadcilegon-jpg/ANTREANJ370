@@ -2,8 +2,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInitialDatabase, evaluateClosingAndRollover } from '../shared/queueLogic';
-import type { BuddyQueueDatabase, SmtMasterRecord } from '../types/buddyQueue';
+import type {
+  AuditLogEntry,
+  BuddyQueueDatabase,
+  BuddySessionRecord,
+  DailyQueueEntry,
+  DailyReportRecord,
+  EntranceName,
+  SmtMasterRecord,
+  StandbySlotCode,
+  TransactionRecord,
+} from '../types/buddyQueue';
 import { extractSpreadsheetId, normalizePhotoUrl } from '../utils/photoUrl';
+import { getWibParts } from '../utils/wibTime';
 
 export const DEFAULT_SPREADSHEET_ID = '1xBeKFihVIBn1n1dhrirKCg_Kn0cyCnpc8LbupFUy46E';
 
@@ -55,6 +66,8 @@ export function getPersistenceMode(): 'google_sheets' | 'gas_lockservice' | 'loc
   return 'local_atomic_store';
 }
 
+let hasAttemptedInitialHydration = false;
+
 async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
@@ -62,6 +75,15 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
     const parsed = JSON.parse(raw) as PersistedEnvelope;
     if (parsed && parsed.db && parsed.credentials) {
       memoryEnvelopeFallback = parsed;
+      // On cold boot of local/serverless store, hydrate once from live Google Sheet if no sessions yet
+      if (!hasAttemptedInitialHydration && parsed.db.buddySessions.length === 0) {
+        hasAttemptedInitialHydration = true;
+        const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+        if (hydrated?.ok) {
+          parsed.db = hydrated.db;
+          await writeLocalEnvelope(parsed);
+        }
+      }
       return parsed;
     }
   } catch {
@@ -72,8 +94,11 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
     return memoryEnvelopeFallback;
   }
 
+  const baseDb = createInitialDatabase(new Date());
+  hasAttemptedInitialHydration = true;
+  const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
   const initial: PersistedEnvelope = {
-    db: createInitialDatabase(new Date()),
+    db: hydrated?.ok ? hydrated.db : baseDb,
     credentials: {
       adminPasscodeHash: null,
       smtPinHashes: {},
@@ -292,6 +317,333 @@ export async function pullSmtMasterFromGoogleSheet(
   return {
     ok: false,
     error: 'Gagal membaca sheet SMT_MASTER (kolom A–F). Pastikan tab bernama SMT_MASTER dan Spreadsheet dapat diakses.',
+  };
+}
+
+function parseCsvTable(csvText: string): string[][] {
+  if (!csvText.trim() || csvText.trim().startsWith('<!DOCTYPE')) return [];
+  return csvText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map(parseCsvLine);
+}
+
+function isHeaderRow(row: string[] | undefined, keyword: RegExp): boolean {
+  if (!row || row.length === 0) return false;
+  return keyword.test(row[0] ?? '');
+}
+
+function buildDatabaseFromTabRows(
+  tabRows: Record<string, string[][]>,
+  fallbackBase: BuddyQueueDatabase,
+): BuddyQueueDatabase {
+  const db: BuddyQueueDatabase = structuredClone(fallbackBase);
+  const wib = getWibParts(new Date());
+
+  // 1. SMT_MASTER (A–F)
+  const smtRows = tabRows.SMT_MASTER ?? [];
+  const parsedSmt = parseSmtMasterRows(smtRows);
+  if (parsedSmt.length > 0) {
+    db.smtMaster = parsedSmt;
+  }
+
+  // 2. SYSTEM_SETTINGS (handles merged "Setting_Key store_name" header gracefully)
+  const settingRows = tabRows.SYSTEM_SETTINGS ?? [];
+  for (const row of settingRows) {
+    const rawKey = (row[0] ?? '').trim();
+    const rawVal = (row[1] ?? '').trim();
+    if (!rawKey) continue;
+    if (rawKey === 'Setting_Key' && rawVal === 'Setting_Value') continue;
+    const key = rawKey.replace(/^Setting_Key\s+/i, '').trim();
+    const val = rawVal.replace(/^Setting_Value\s+/i, '').trim();
+    if (key === 'store_name' && val) db.settings.storeName = val;
+    if (key === 'closing_time_wib' && /^\d{2}:\d{2}$/.test(val)) db.settings.closingTimeWib = val;
+    if (key === 'next_dispatch_index' && Number.isFinite(Number(val))) {
+      db.settings.nextDispatchIndex = Math.max(0, Math.floor(Number(val)));
+    }
+    if (key === 'system_status' && (val === 'OPEN' || val === 'CLOSING' || val === 'CLOSED')) {
+      db.settings.systemStatus = val;
+    }
+    if (key === 'report_status' && (val === 'IN_PROGRESS' || val === 'FINALIZED')) {
+      db.settings.reportStatus = val;
+    }
+    if (key === 'operational_date' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
+      db.settings.operationalDate = val;
+    }
+    if (key === 'last_closing_timestamp') {
+      db.settings.lastClosingTimestamp = val || null;
+    }
+  }
+
+  // 3. DAILY_QUEUE
+  const queueRows = tabRows.DAILY_QUEUE ?? [];
+  const parsedQueue: DailyQueueEntry[] = [];
+  for (let i = 0; i < queueRows.length; i++) {
+    const r = queueRows[i];
+    if (i === 0 && isHeaderRow(r, /^date$/i)) continue;
+    const date = (r[0] ?? '').trim();
+    const queueId = (r[1] ?? '').trim();
+    const employeeId = (r[2] ?? '').trim().toUpperCase();
+    const smtName = (r[3] ?? '').trim();
+    const queueNumber = Number(r[4]);
+    const queueStatus = (r[5] ?? 'WAITING').trim().toUpperCase() as DailyQueueEntry['queueStatus'];
+    if (!date || !queueId || !employeeId || !Number.isFinite(queueNumber)) continue;
+    parsedQueue.push({
+      date,
+      queueId,
+      employeeId,
+      smtName: smtName || employeeId,
+      queueNumber,
+      queueStatus:
+        queueStatus === 'BUDDY' ||
+        queueStatus === 'PAUSED' ||
+        queueStatus === 'FROZEN' ||
+        queueStatus === 'OFFLINE'
+          ? queueStatus
+          : 'WAITING',
+      createdAt: (r[6] ?? wib.isoWib).trim(),
+      updatedAt: (r[7] ?? wib.isoWib).trim(),
+    });
+  }
+  if (parsedQueue.length > 0) {
+    db.dailyQueue = parsedQueue;
+    const maxSeq = parsedQueue.reduce((max, q) => Math.max(max, q.queueNumber), db.nextQueueSequence - 1);
+    db.nextQueueSequence = maxSeq + 1;
+  }
+
+  const normalizeEntrance = (raw: string, slot: StandbySlotCode): EntranceName => {
+    if (/entrance\s*2|floor\s*2|l2/i.test(raw)) return 'Gate Entrance 2, Floor 2';
+    if (/entrance\s*1|floor\s*1|l1/i.test(raw)) return 'Gate Entrance 1, Floor 1';
+    return slot === 'L2-A' ? 'Gate Entrance 2, Floor 2' : 'Gate Entrance 1, Floor 1';
+  };
+
+  // 4. BUDDY_SESSIONS
+  const sessionRows = tabRows.BUDDY_SESSIONS ?? [];
+  const parsedSessions: BuddySessionRecord[] = [];
+  const sessionSlotMap = new Map<string, StandbySlotCode>();
+  for (let i = 0; i < sessionRows.length; i++) {
+    const r = sessionRows[i];
+    if (i === 0 && isHeaderRow(r, /^session[_\s]?id$/i)) continue;
+    const sessionId = (r[0] ?? '').trim();
+    const date = (r[1] ?? '').trim();
+    const employeeId = (r[2] ?? '').trim().toUpperCase();
+    if (!sessionId || !date || !employeeId) continue;
+    const slotRaw = (r[5] ?? 'L1-A').trim().toUpperCase();
+    const standbySlot: StandbySlotCode =
+      slotRaw === 'L1-B' || slotRaw === 'L2-A' ? slotRaw : 'L1-A';
+    sessionSlotMap.set(sessionId, standbySlot);
+    const sessionStatus = (r[9] ?? 'COMPLETED').trim().toUpperCase() as BuddySessionRecord['sessionStatus'];
+    const txStatus = (r[10] ?? 'PENDING').trim().toUpperCase() as BuddySessionRecord['transactionStatus'];
+    parsedSessions.push({
+      sessionId,
+      date,
+      employeeId,
+      smtName: (r[3] ?? employeeId).trim(),
+      entrance: normalizeEntrance((r[4] ?? '').trim(), standbySlot),
+      standbySlot,
+      startTime: (r[6] ?? wib.isoWib).trim(),
+      endTime: (r[7] ?? '').trim() || null,
+      durationSeconds: Number.isFinite(Number(r[8])) ? Number(r[8]) : 0,
+      sessionStatus:
+        sessionStatus === 'ACTIVE' || sessionStatus === 'CANCELLED' || sessionStatus === 'UNFINISHED'
+          ? sessionStatus
+          : 'COMPLETED',
+      transactionStatus:
+        txStatus === 'SUCCESS' || txStatus === 'NO_TRANSACTION' ? txStatus : 'PENDING',
+      transactionValue: 0,
+    });
+  }
+
+  // 5. TRANSACTIONS
+  const txRows = tabRows.TRANSACTIONS ?? [];
+  const parsedTx: TransactionRecord[] = [];
+  const txValueBySession = new Map<string, number>();
+  for (let i = 0; i < txRows.length; i++) {
+    const r = txRows[i];
+    if (i === 0 && isHeaderRow(r, /^transaction[_\s]?id$/i)) continue;
+    const transactionId = (r[0] ?? '').trim();
+    const sessionId = (r[1] ?? '').trim();
+    const date = (r[2] ?? '').trim();
+    const employeeId = (r[3] ?? '').trim().toUpperCase();
+    const transactionValue = Number(String(r[5] ?? '0').replace(/[^\d.-]/g, ''));
+    if (!transactionId || !sessionId || !employeeId || !Number.isFinite(transactionValue)) continue;
+    txValueBySession.set(sessionId, (txValueBySession.get(sessionId) ?? 0) + transactionValue);
+    const slotFromSession = sessionSlotMap.get(sessionId) ?? (/floor\s*2|entrance\s*2/i.test(r[7] ?? '') ? 'L2-A' : 'L1-A');
+    parsedTx.push({
+      transactionId,
+      sessionId,
+      date,
+      employeeId,
+      smtName: (r[4] ?? employeeId).trim(),
+      transactionValue,
+      transactionTime: (r[6] ?? wib.isoWib).trim(),
+      entrance: normalizeEntrance((r[7] ?? '').trim(), slotFromSession),
+      standbySlot: slotFromSession,
+    });
+  }
+  for (const s of parsedSessions) {
+    s.transactionValue = txValueBySession.get(s.sessionId) ?? 0;
+  }
+  if (parsedSessions.length > 0) db.buddySessions = parsedSessions;
+  if (parsedTx.length > 0) db.transactions = parsedTx;
+
+  // 6. DAILY_REPORT
+  const reportRows = tabRows.DAILY_REPORT ?? [];
+  const parsedReports: DailyReportRecord[] = [];
+  for (let i = 0; i < reportRows.length; i++) {
+    const r = reportRows[i];
+    if (i === 0 && isHeaderRow(r, /^date$/i)) continue;
+    const date = (r[0] ?? '').trim();
+    if (!date) continue;
+    parsedReports.push({
+      date,
+      totalSmt: Number(r[1] ?? 0) || 0,
+      totalBuddy: Number(r[2] ?? 0) || 0,
+      successfulTransactions: Number(r[3] ?? 0) || 0,
+      noTransactions: Number(r[4] ?? 0) || 0,
+      unfinishedSessions: Number(r[5] ?? 0) || 0,
+      totalSales: Number(String(r[6] ?? '0').replace(/[^\d.-]/g, '')) || 0,
+      averageDurationSeconds: Number(r[7] ?? 0) || 0,
+      closingTime: (r[8] ?? db.settings.closingTimeWib).trim(),
+      reportStatus: (r[9] ?? '').trim().toUpperCase() === 'FINALIZED' ? 'FINALIZED' : 'IN_PROGRESS',
+    });
+  }
+  if (parsedReports.length > 0) db.dailyReports = parsedReports;
+
+  // 7. AUDIT_LOG
+  const auditRows = tabRows.AUDIT_LOG ?? [];
+  const parsedAudit: AuditLogEntry[] = [];
+  for (let i = 0; i < auditRows.length; i++) {
+    const r = auditRows[i];
+    if (i === 0 && isHeaderRow(r, /^timestamp$/i)) continue;
+    const timestamp = (r[0] ?? '').trim();
+    const action = (r[2] ?? '').trim();
+    if (!timestamp || !action) continue;
+    parsedAudit.push({
+      id: `AUD-SHEET-${i}`,
+      timestamp,
+      user: (r[1] ?? 'SYSTEM').trim(),
+      action,
+      previousValue: (r[3] ?? '').trim(),
+      newValue: (r[4] ?? '').trim(),
+    });
+  }
+  if (parsedAudit.length > 0) db.auditLog = parsedAudit;
+
+  db.stateVersion += 1;
+  return db;
+}
+
+/**
+ * Hydrates ALL 7 worksheets from the configured Google Sheet.
+ * Tries (1) OAuth Bearer token, (2) Service Account, (3) GAS READ_ALL, (4) public gviz CSV.
+ */
+export async function hydrateDatabaseFromGoogleSheet(
+  spreadsheetIdOverride?: string,
+  oauthBearerToken?: string,
+): Promise<{ ok: true; source: string; spreadsheetId: string; db: BuddyQueueDatabase } | { ok: false; error: string }> {
+  const spreadsheetId = extractSpreadsheetId(spreadsheetIdOverride || '') || getConfiguredSpreadsheetId();
+  if (!spreadsheetId) {
+    return { ok: false, error: 'Spreadsheet ID tidak valid.' };
+  }
+  const baseDb = createInitialDatabase(new Date());
+  const tabNames = Object.keys(SHEET_TABS);
+
+  const tryBatchGet = async (token: string, source: string) => {
+    const rangesQuery = tabNames.map((t) => `ranges=${encodeURIComponent(`${t}!A1:L500`)}`).join('&');
+    const data = await sheetsRestRequest<{ valueRanges?: Array<{ range?: string; values?: string[][] }> }>(
+      token,
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${rangesQuery}`,
+    );
+    const tabRows: Record<string, string[][]> = {};
+    (data.valueRanges ?? []).forEach((vr, idx) => {
+      tabRows[tabNames[idx]] = vr.values ?? [];
+    });
+    if ((tabRows.SMT_MASTER ?? []).length === 0) return null;
+    return {
+      ok: true as const,
+      source,
+      spreadsheetId,
+      db: buildDatabaseFromTabRows(tabRows, baseDb),
+    };
+  };
+
+  if (oauthBearerToken) {
+    try {
+      const res = await tryBatchGet(oauthBearerToken, 'google_oauth');
+      if (res) return res;
+    } catch {
+      // Fall through
+    }
+  }
+
+  const clientEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+  const rawPrivateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
+  if (clientEmail && rawPrivateKey) {
+    try {
+      const accessToken = await getGoogleSheetsAccessToken(clientEmail, rawPrivateKey.replace(/\\n/g, '\n'));
+      const res = await tryBatchGet(accessToken, 'service_account');
+      if (res) return res;
+    } catch {
+      // Fall through
+    }
+  }
+
+  const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
+  if (gasUrl) {
+    try {
+      const resp = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'READ_ALL', secret: process.env.GAS_SHARED_SECRET ?? '' }),
+      });
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => ({}))) as {
+          ok?: boolean;
+          data?: Record<string, string[][]>;
+        };
+        if (json.ok && json.data && Array.isArray(json.data.SMT_MASTER) && json.data.SMT_MASTER.length > 0) {
+          return {
+            ok: true,
+            source: 'gas_lockservice',
+            spreadsheetId,
+            db: buildDatabaseFromTabRows(json.data, baseDb),
+          };
+        }
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  // Fallback: parallel gviz CSV fetch of all 7 tabs
+  try {
+    const entries = await Promise.all(
+      tabNames.map(async (tab) => {
+        const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+        const resp = await fetch(url, { redirect: 'follow' });
+        if (!resp.ok) return [tab, [] as string[][]] as const;
+        const text = await resp.text();
+        return [tab, parseCsvTable(text)] as const;
+      }),
+    );
+    const tabRows = Object.fromEntries(entries);
+    if ((tabRows.SMT_MASTER ?? []).length > 0) {
+      return {
+        ok: true,
+        source: 'google_sheets_csv',
+        spreadsheetId,
+        db: buildDatabaseFromTabRows(tabRows, baseDb),
+      };
+    }
+  } catch {
+    // Return error below
+  }
+
+  return {
+    ok: false,
+    error: 'Gagal memuat seluruh data dari Google Sheets. Pastikan Spreadsheet bisa diakses.',
   };
 }
 

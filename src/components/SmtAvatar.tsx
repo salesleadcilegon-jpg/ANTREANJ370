@@ -50,8 +50,8 @@ export function SmtAvatar({
   const resolvedUrl = normalizePhotoUrl(photoUrl);
   const showImage = Boolean(resolvedUrl && !imgFailed);
   const ringClass = highlight
-    ? 'ring-2 ring-[#FF3B1A] ring-offset-2 ring-offset-[#16261B]'
-    : 'ring-1 ring-[#EADBBF]/25';
+    ? 'ring-2 ring-[#FF3B1A] ring-offset-2 ring-offset-[#F6EEE0]'
+    : 'ring-1 ring-[#233A2B]/20';
 
   return (
     <div

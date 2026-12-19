@@ -118,16 +118,16 @@ export function SmtOperationPanel({
     return (
       <div className="max-w-xl mx-auto px-6 py-16 text-center">
         <div className="rounded-3xl glass-panel p-8 space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#FF3B1A]/15 border border-[#FF3B1A]/40 flex items-center justify-center mx-auto">
+          <div className="w-14 h-14 rounded-2xl bg-[#FF3B1A]/12 border border-[#FF3B1A]/35 flex items-center justify-center mx-auto">
             <Lock className="w-7 h-7 text-[#FF3B1A]" />
           </div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#FF3B1A]">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#FF3B1A]">
             Akses Pribadi Per User SMT
           </p>
-          <h1 className="text-2xl font-bold text-[#EADBBF]">
+          <h1 className="text-2xl font-bold text-[#233A2B]">
             Masuk dengan Akun SMT Anda
           </h1>
-          <p className="text-sm text-[#EADBBF]/80 leading-relaxed">
+          <p className="text-sm text-[#233A2B]/80 leading-relaxed">
             Panel SMT hanya dapat dikontrol secara pribadi oleh masing-masing SMT yang sedang login menggunakan Employee ID dan PIN.
             {authUser.role === 'ADMIN'
               ? ' Anda sedang login sebagai Admin — gunakan menu Admin untuk pengaturan supervisor, atau masuk sebagai akun SMT tertentu untuk mengoperasikan sesi pribadi.'
@@ -217,13 +217,13 @@ export function SmtOperationPanel({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#EADBBF]/15">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#233A2B]/15">
         <div>
-          <p className="text-xs font-semibold text-[#FF3B1A] uppercase tracking-wider">
+          <p className="text-xs font-bold text-[#FF3B1A] uppercase tracking-wider">
             Panel Operasional Pribadi · Antrian FIFO
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#EADBBF] tracking-tight">
-            Kontrol Sesi & Transaksi {currentSmt.smtName}
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#233A2B] tracking-tight">
+            Kontrol Sesi &amp; Transaksi {currentSmt.smtName}
           </h1>
         </div>
 
@@ -238,13 +238,13 @@ export function SmtOperationPanel({
       </div>
 
       {snapshot.settings.systemStatus !== 'OPEN' && (
-        <div className="rounded-2xl border border-[#FF3B1A]/45 bg-[#331B14]/80 p-4 flex items-start gap-3">
+        <div className="rounded-2xl border border-[#FF3B1A]/45 bg-[#FFE4DE] p-4 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 text-[#FF3B1A] shrink-0 mt-0.5" />
           <div className="text-sm">
-            <div className="font-bold text-[#EADBBF]">
+            <div className="font-bold text-[#233A2B]">
               Status Operasional: {snapshot.settings.systemStatus} (Batas {snapshot.settings.closingTimeWib} WIB)
             </div>
-            <p className="text-[#EADBBF]/75 mt-0.5">
+            <p className="text-[#233A2B]/75 mt-0.5">
               Penugasan buddy baru dinonaktifkan. Sesi aktif yang sedang berjalan tetap dapat diselesaikan dan diinput transaksinya hingga laporan harian ditutup.
             </p>
           </div>
@@ -255,7 +255,7 @@ export function SmtOperationPanel({
         {/* LEFT: Personal SMT Profile, Queue Status & Primary Actions */}
         <div className="lg:col-span-7 space-y-6">
           <div className="rounded-2xl glass-panel p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[#EADBBF]/14">
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-[#233A2B]/14">
               <div className="flex items-center gap-4">
                 <SmtAvatar
                   name={currentSmt.smtName}
@@ -265,19 +265,19 @@ export function SmtOperationPanel({
                   highlight={Boolean(activeSession) || isFirstInQueue}
                 />
                 <div>
-                  <div className="text-xs font-mono-tabular text-[#FF3B1A] font-semibold">
+                  <div className="text-xs font-mono-tabular text-[#FF3B1A] font-bold">
                     {currentSmt.employeeId} · {currentSmt.role.replace('_', ' ')}
                   </div>
-                  <h2 className="text-2xl font-bold text-[#EADBBF]">{currentSmt.smtName}</h2>
-                  <div className="text-xs text-[#EADBBF]/70 mt-0.5">
+                  <h2 className="text-2xl font-bold text-[#233A2B]">{currentSmt.smtName}</h2>
+                  <div className="text-xs text-[#233A2B]/70 mt-0.5">
                     {currentSmt.specialty || 'Sales Marketing Team'}
                   </div>
                 </div>
               </div>
 
               <div className="text-right">
-                <div className="text-xs text-[#EADBBF]/65">Status Saat Ini</div>
-                <div className="mt-1 text-lg font-bold text-[#EADBBF]">
+                <div className="text-xs text-[#233A2B]/65">Status Saat Ini</div>
+                <div className="mt-1 text-lg font-bold text-[#233A2B]">
                   {activeSession
                     ? `BUDDY AKTIF (${activeSession.standbySlot})`
                     : queueEntry?.queueStatus === 'PAUSED'
@@ -294,10 +294,10 @@ export function SmtOperationPanel({
             </div>
 
             {/* Operational Telemetry Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-b border-[#EADBBF]/14">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-b border-[#233A2B]/14">
               <div>
-                <div className="text-xs text-[#EADBBF]/65">Posisi Antrian</div>
-                <div className="mt-1 text-lg font-mono-tabular font-bold text-[#EADBBF]">
+                <div className="text-xs text-[#233A2B]/65">Posisi Antrian</div>
+                <div className="mt-1 text-lg font-mono-tabular font-bold text-[#233A2B]">
                   {activeSession
                     ? 'Sedang Melayani'
                     : queueIndex >= 0
@@ -306,8 +306,8 @@ export function SmtOperationPanel({
                 </div>
               </div>
               <div>
-                <div className="text-xs text-[#EADBBF]/65">Entrance Penugasan</div>
-                <div className="mt-1 text-sm font-semibold text-[#EADBBF]">
+                <div className="text-xs text-[#233A2B]/65">Entrance Penugasan</div>
+                <div className="mt-1 text-sm font-semibold text-[#233A2B]">
                   {activeSession
                     ? `${activeSession.standbySlot} · ${activeSession.entrance}`
                     : isFirstInQueue && nextAvailableSlot
@@ -316,13 +316,13 @@ export function SmtOperationPanel({
                 </div>
               </div>
               <div>
-                <div className="text-xs text-[#EADBBF]/65">Mulai Sesi</div>
-                <div className="mt-1 text-sm font-mono-tabular font-semibold text-[#EADBBF]/90">
+                <div className="text-xs text-[#233A2B]/65">Mulai Sesi</div>
+                <div className="mt-1 text-sm font-mono-tabular font-semibold text-[#233A2B]">
                   {activeSession ? activeSession.startTime.slice(11, 19) + ' WIB' : '—'}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-[#EADBBF]/65">Timer Berjalan</div>
+                <div className="text-xs text-[#233A2B]/65">Timer Berjalan</div>
                 <div className="mt-1 text-lg font-mono-tabular font-bold text-[#FF3B1A] flex items-center gap-1.5">
                   <Clock className="w-4 h-4 shrink-0" />
                   <span>{activeSession ? formatDurationSeconds(liveElapsedSec) : '00:00'}</span>
@@ -376,16 +376,16 @@ export function SmtOperationPanel({
                 </div>
 
                 {!isFirstInQueue && queueEntry?.queueStatus === 'WAITING' && (
-                  <p className="text-xs text-[#EADBBF]/75">
+                  <p className="text-xs text-[#233A2B]/75">
                     Tombol SEDANG BUDDY hanya aktif untuk SMT urutan #1 sesuai aturan antrian FIFO global. Giliran saat ini:{' '}
-                    <span className="text-[#FF3B1A] font-semibold">
+                    <span className="text-[#FF3B1A] font-bold">
                       {snapshot.waitingQueue[0]?.smtName}
                     </span>
                     .
                   </p>
                 )}
                 {isFirstInQueue && !nextAvailableSlot && isStoreOpen && (
-                  <p className="text-xs text-[#FF3B1A]">
+                  <p className="text-xs font-semibold text-[#FF3B1A]">
                     Semua 3 slot standby (L1-A, L1-B, L2-A) sedang terisi. Menunggu salah satu sesi selesai.
                   </p>
                 )}
@@ -395,12 +395,12 @@ export function SmtOperationPanel({
                 <div>
                   <label
                     htmlFor="transaction-amount"
-                    className="block text-xs font-semibold text-[#EADBBF]/85 mb-2"
+                    className="block text-xs font-semibold text-[#233A2B]/85 mb-2"
                   >
                     Nominal Transaksi Penjualan (IDR)
                   </label>
                   <div className="relative">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-mono-tabular text-[#EADBBF]/65">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-mono-tabular font-semibold text-[#233A2B]/60">
                       Rp
                     </span>
                     <input
@@ -413,7 +413,7 @@ export function SmtOperationPanel({
                         setTxAmountInput(raw ? Number(raw).toLocaleString('id-ID') : '');
                       }}
                       placeholder="Contoh: 12.500.000"
-                      className="w-full pl-11 pr-4 py-3 rounded-xl bg-[#142319] border border-[#EADBBF]/20 text-lg font-mono-tabular text-[#EADBBF] placeholder:text-[#EADBBF]/30 focus:outline-none focus:border-[#FF3B1A]"
+                      className="w-full pl-11 pr-4 py-3 rounded-xl bg-white border border-[#233A2B]/22 text-lg font-mono-tabular font-bold text-[#233A2B] placeholder:text-[#233A2B]/35 focus:outline-none focus:border-[#FF3B1A]"
                     />
                   </div>
                 </div>
@@ -446,26 +446,26 @@ export function SmtOperationPanel({
           {/* Personal KPI Summary */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div className="rounded-2xl glass-panel p-4">
-              <div className="text-xs text-[#EADBBF]/65">Buddy Hari Ini</div>
-              <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
+              <div className="text-xs text-[#233A2B]/65">Buddy Hari Ini</div>
+              <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#233A2B]">
                 {personalTodaySessions.length}
               </div>
             </div>
             <div className="rounded-2xl glass-panel p-4">
-              <div className="text-xs text-[#EADBBF]/65">Berhasil</div>
-              <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
+              <div className="text-xs text-[#233A2B]/65">Berhasil</div>
+              <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#233A2B]">
                 {personalTodaySuccess}
               </div>
             </div>
-            <div className="rounded-2xl glass-panel p-4">
-              <div className="text-xs text-[#EADBBF]/65">CR Pribadi</div>
+            <div className="rounded-2xl bg-[#233A2B] border border-[#233A2B] p-4 shadow-sm">
+              <div className="text-xs text-[#EADBBF]/80">CR Pribadi</div>
               <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#FF3B1A]">
                 {personalTodayCr}%
               </div>
             </div>
             <div className="rounded-2xl glass-panel p-4">
-              <div className="text-xs text-[#EADBBF]/65">Penjualan</div>
-              <div className="mt-1 text-lg font-mono-tabular font-bold text-[#EADBBF] truncate">
+              <div className="text-xs text-[#233A2B]/65">Penjualan</div>
+              <div className="mt-1 text-lg font-mono-tabular font-bold text-[#233A2B] truncate">
                 {formatIdr(personalTodaySales)}
               </div>
             </div>
@@ -476,10 +476,10 @@ export function SmtOperationPanel({
         <div className="lg:col-span-5 space-y-6">
           <div className="rounded-2xl glass-panel p-5">
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+              <h3 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
                 Status 3 Slot Standby
               </h3>
-              <span className="text-xs font-mono-tabular text-[#FF3B1A]">
+              <span className="text-xs font-mono-tabular font-bold text-[#FF3B1A]">
                 L1-A → L1-B → L2-A
               </span>
             </div>
@@ -497,34 +497,36 @@ export function SmtOperationPanel({
                     key={code}
                     className={`rounded-xl border p-3.5 flex items-center justify-between gap-3 ${
                       occ
-                        ? 'bg-[#331B14]/70 border-[#FF3B1A]/50'
+                        ? 'bg-[#FFE4DE] border-[#FF3B1A]/50'
                         : isNext
-                          ? 'bg-[#233A2B] border-[#EADBBF]/45'
-                          : 'bg-[#16261B]/90 border-[#EADBBF]/12'
+                          ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
+                          : 'bg-white/80 border-[#233A2B]/12'
                     }`}
                   >
                     <div>
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="font-mono-tabular font-bold text-[#EADBBF]">{code}</span>
-                        <span className="text-[#EADBBF]/45">·</span>
-                        <span className="text-[#EADBBF]/75">
+                        <span className={`font-mono-tabular font-bold ${isNext && !occ ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
+                          {code}
+                        </span>
+                        <span className={isNext && !occ ? 'text-[#EADBBF]/45' : 'text-[#233A2B]/35'}>·</span>
+                        <span className={isNext && !occ ? 'text-[#EADBBF]/80' : 'text-[#233A2B]/70'}>
                           {code === 'L2-A' ? 'Gate Entrance 2, Floor 2' : 'Gate Entrance 1, Floor 1'}
                         </span>
                       </div>
-                      <div className="mt-1 text-sm font-semibold text-[#EADBBF]">
+                      <div className={`mt-1 text-sm font-semibold ${isNext && !occ ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
                         {occ ? occ.smtName : isNext ? 'Slot Giliran Berikutnya' : 'Kosong / Siap'}
                       </div>
                     </div>
 
                     <div className="text-right font-mono-tabular text-xs">
                       {occ ? (
-                        <span className="text-[#FF3B1A] font-bold">
+                        <span className="text-[#B8250D] font-bold">
                           {formatDurationSeconds(elapsed)}
                         </span>
                       ) : isNext ? (
-                        <span className="text-[#EADBBF] font-semibold">NEXT</span>
+                        <span className="text-[#FF3B1A] font-bold">NEXT</span>
                       ) : (
-                        <span className="text-[#EADBBF]/45">IDLE</span>
+                        <span className="text-[#233A2B]/45 font-semibold">IDLE</span>
                       )}
                     </div>
                   </div>
@@ -535,14 +537,14 @@ export function SmtOperationPanel({
 
           <div className="rounded-2xl glass-panel p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+              <h3 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
                 Urutan Antrian Menunggu ({snapshot.waitingQueue.length})
               </h3>
-              <span className="text-xs font-mono-tabular text-[#EADBBF]/65">FIFO Global</span>
+              <span className="text-xs font-mono-tabular text-[#233A2B]/65">FIFO Global</span>
             </div>
             <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
               {snapshot.waitingQueue.length === 0 ? (
-                <p className="text-xs text-[#EADBBF]/65 py-4 text-center">
+                <p className="text-xs text-[#233A2B]/65 py-4 text-center">
                   Tidak ada SMT dalam daftar tunggu.
                 </p>
               ) : (
@@ -553,19 +555,19 @@ export function SmtOperationPanel({
                       key={q.queueId}
                       className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border ${
                         isMine
-                          ? 'bg-[#233A2B] border-[#FF3B1A]'
-                          : 'bg-[#16261B]/90 border-[#EADBBF]/10'
+                          ? 'bg-[#233A2B] border-[#FF3B1A] text-[#EADBBF]'
+                          : 'bg-white/80 border-[#233A2B]/12 text-[#233A2B]'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span className="text-xs font-mono-tabular font-bold text-[#FF3B1A] w-6">
                           #{idx + 1}
                         </span>
-                        <span className="text-sm font-medium text-[#EADBBF] truncate">
+                        <span className={`text-sm font-semibold truncate ${isMine ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
                           {q.smtName} {isMine ? '(Anda)' : ''}
                         </span>
                       </div>
-                      <span className="text-xs font-mono-tabular text-[#EADBBF]/60">
+                      <span className={`text-xs font-mono-tabular ${isMine ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/60'}`}>
                         {q.employeeId}
                       </span>
                     </div>

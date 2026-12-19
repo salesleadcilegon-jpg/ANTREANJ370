@@ -23,7 +23,68 @@ interface QueueStage3DProps {
   onSelectCard: (employeeId: string) => void;
 }
 
-const globalPhotoCache = new Map<string, HTMLImageElement>();
+interface CachedPhotoEntry {
+  img: HTMLImageElement;
+  status: 'loading' | 'loaded' | 'error';
+  listeners: Set<(img: HTMLImageElement) => void>;
+}
+
+const globalPhotoCache = new Map<string, CachedPhotoEntry>();
+
+function loadPhotoCached(url: string, onReady: (img: HTMLImageElement) => void): () => void {
+  const existing = globalPhotoCache.get(url);
+  if (existing) {
+    if (existing.status === 'loaded' && existing.img.naturalWidth > 0) {
+      onReady(existing.img);
+      return () => {};
+    }
+    if (existing.status === 'error') {
+      return () => {};
+    }
+    existing.listeners.add(onReady);
+    return () => {
+      existing.listeners.delete(onReady);
+    };
+  }
+
+  const img = new Image();
+  if (/^https?:\/\//i.test(url)) {
+    try {
+      const parsed = new URL(url, window.location.origin);
+      if (parsed.origin !== window.location.origin) {
+        img.crossOrigin = 'anonymous';
+      }
+    } catch {
+      // keep default
+    }
+  }
+
+  const entry: CachedPhotoEntry = {
+    img,
+    status: 'loading',
+    listeners: new Set([onReady]),
+  };
+  globalPhotoCache.set(url, entry);
+
+  img.onload = () => {
+    entry.status = img.naturalWidth > 0 ? 'loaded' : 'error';
+    if (entry.status === 'loaded') {
+      for (const cb of Array.from(entry.listeners)) {
+        cb(img);
+      }
+    }
+    entry.listeners.clear();
+  };
+  img.onerror = () => {
+    entry.status = 'error';
+    entry.listeners.clear();
+  };
+  img.src = url;
+
+  return () => {
+    entry.listeners.delete(onReady);
+  };
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -200,8 +261,8 @@ export function QueueStage3D({
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x16261b);
-    scene.fog = new THREE.FogExp2(0x16261b, 0.036);
+    scene.background = new THREE.Color(0xeadbbf);
+    scene.fog = new THREE.FogExp2(0xeadbbf, 0.026);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 80);
     const applyCameraForViewport = (w: number, h: number) => {
@@ -234,31 +295,31 @@ export function QueueStage3D({
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0xeadbbf, 0x101c14, 0.85);
-    const keyLight = new THREE.DirectionalLight(0xfff4e0, 1.35);
+    const hemi = new THREE.HemisphereLight(0xfffaf0, 0xcab693, 1.05);
+    const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.3);
     keyLight.position.set(4, 9, 7);
-    const rimLight = new THREE.PointLight(0xff3b1a, 2.6, 22, 1.5);
+    const rimLight = new THREE.PointLight(0xff3b1a, 2.0, 22, 1.4);
     rimLight.position.set(0, 3.8, -2.5);
     scene.add(hemi, keyLight, rimLight);
 
     const disposables: Array<{ dispose: () => void }> = [];
 
-    // Showroom Floor & Architectural Ring
+    // Showroom Floor & Architectural Ring (warm travertine cream)
     const floorGeo = new THREE.PlaneGeometry(42, 42);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2d20,
-      roughness: 0.32,
-      metalness: 0.25,
+      color: 0xe2d2b5,
+      roughness: 0.45,
+      metalness: 0.08,
     });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     scene.add(floor);
     disposables.push(floorGeo, floorMat);
 
-    const grid = new THREE.GridHelper(32, 32, 0xeadbbf, 0x284231);
+    const grid = new THREE.GridHelper(32, 32, 0x233a2b, 0x233a2b);
     grid.position.y = 0.015;
     (grid.material as THREE.Material).transparent = true;
-    (grid.material as THREE.Material).opacity = 0.22;
+    (grid.material as THREE.Material).opacity = 0.14;
     scene.add(grid);
 
     const spotlightRingGeo = new THREE.TorusGeometry(1.55, 0.04, 16, 64);
@@ -371,9 +432,13 @@ export function QueueStage3D({
       faceMat: THREE.MeshBasicMaterial;
     }
 
+    let disposed = false;
     let cardMeshes: ActiveCardMesh[] = [];
+    let cancelPhotoSubs: Array<() => void> = [];
 
     function clearCardMeshes() {
+      for (const unsub of cancelPhotoSubs) unsub();
+      cancelPhotoSubs = [];
       for (const cm of cardMeshes) {
         carouselGroup.remove(cm.group);
         cm.texture.dispose();
@@ -425,21 +490,11 @@ export function QueueStage3D({
         carouselGroup.add(group);
 
         const resolvedPhoto = normalizePhotoUrl(card.photoUrl);
-        const cached = resolvedPhoto ? globalPhotoCache.get(resolvedPhoto) ?? null : null;
-        const readyCached = cached && cached.complete && cached.naturalWidth > 0 ? cached : null;
-        paintCardTexture(texCanvas, card, readyCached, card.employeeId === selId);
+        paintCardTexture(texCanvas, card, null, card.employeeId === selId);
         tex.needsUpdate = true;
 
-        if (resolvedPhoto && !readyCached) {
-          let img = cached;
-          if (!img) {
-            img = new Image();
-            img.crossOrigin = 'anonymous';
-            globalPhotoCache.set(resolvedPhoto, img);
-            img.src = resolvedPhoto;
-          }
-          const loadedImg = img;
-          const handleImgLoad = () => {
+        if (resolvedPhoto) {
+          const unsub = loadPhotoCached(resolvedPhoto, (loadedImg) => {
             if (!disposed && faceMat.map === tex) {
               paintCardTexture(
                 texCanvas,
@@ -448,9 +503,10 @@ export function QueueStage3D({
                 propsRef.current.selectedEmployeeId === card.employeeId,
               );
               tex.needsUpdate = true;
+              faceMat.needsUpdate = true;
             }
-          };
-          loadedImg.addEventListener('load', handleImgLoad, { once: true });
+          });
+          cancelPhotoSubs.push(unsub);
         }
 
         cardMeshes.push({
@@ -549,23 +605,22 @@ export function QueueStage3D({
           entry.coreMat.color.setHex(0xff3b1a);
           entry.coreMat.emissive.setHex(0xff3b1a);
         } else if (isNext) {
-          entry.ringMat.color.setHex(0xeadbbf);
-          entry.ringMat.emissive.setHex(0xeadbbf);
-          entry.ringMat.emissiveIntensity = 1.0;
-          entry.coreMat.color.setHex(0xeadbbf);
-          entry.coreMat.emissive.setHex(0xeadbbf);
-        } else {
-          entry.ringMat.color.setHex(0x2e4b38);
+          entry.ringMat.color.setHex(0x233a2b);
           entry.ringMat.emissive.setHex(0x233a2b);
-          entry.ringMat.emissiveIntensity = 0.25;
-          entry.coreMat.color.setHex(0x3a5b46);
+          entry.ringMat.emissiveIntensity = 0.55;
+          entry.coreMat.color.setHex(0x233a2b);
+          entry.coreMat.emissive.setHex(0x233a2b);
+        } else {
+          entry.ringMat.color.setHex(0x6b7f70);
+          entry.ringMat.emissive.setHex(0x233a2b);
+          entry.ringMat.emissiveIntensity = 0.1;
+          entry.coreMat.color.setHex(0x88998c);
           entry.coreMat.emissive.setHex(0x233a2b);
         }
       });
     }
 
     let frameId = 0;
-    let disposed = false;
     let lastTime = performance.now();
 
     function afterDraw(cb: () => void) {

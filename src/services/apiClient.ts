@@ -81,6 +81,41 @@ export async function loginWithRole(params: {
   return res;
 }
 
+export async function apiLoginWithGoogleAdmin(googleAccessToken: string): Promise<{
+  ok: boolean;
+  token: string;
+  user: AuthSessionUser;
+}> {
+  const res = await apiFetch<{ ok: boolean; token: string; user: AuthSessionUser }>(
+    '/api/auth/google-admin',
+    {
+      method: 'POST',
+      headers: { 'X-Google-Access-Token': googleAccessToken },
+      body: JSON.stringify({ googleAccessToken }),
+    },
+  );
+  setAuthToken(res.token);
+  return res;
+}
+
+export async function apiSyncAllFromSheet(
+  spreadsheetUrl?: string,
+  googleAccessToken?: string,
+): Promise<{
+  ok: boolean;
+  source: string;
+  spreadsheetId: string;
+  sessions: number;
+  transactions: number;
+  snapshot: PublicQueueSnapshot;
+}> {
+  return apiFetch('/api/admin/sync-all-from-sheet', {
+    method: 'POST',
+    headers: googleAccessToken ? { 'X-Google-Access-Token': googleAccessToken } : undefined,
+    body: JSON.stringify({ spreadsheetUrl, googleAccessToken }),
+  });
+}
+
 export async function fetchSnapshot(): Promise<PublicQueueSnapshot> {
   const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/state');
   return res.snapshot;

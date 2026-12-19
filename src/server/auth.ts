@@ -5,7 +5,16 @@ import type { AuthSessionUser, UserRole } from '../types/buddyQueue';
 const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSigningSecret(): string {
-  return process.env.SESSION_SECRET || process.env.GAS_SHARED_SECRET || EPHEMERAL_SIGNING_SECRET;
+  const configured =
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.GAS_SHARED_SECRET?.trim() ||
+    process.env.ADMIN_PASSCODE?.trim();
+  if (configured) return configured;
+  const seed = process.env.GAS_WEBAPP_URL?.trim() || process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim();
+  if (seed) {
+    return crypto.createHash('sha256').update(`buddy-queue::${seed}`).digest('hex');
+  }
+  return EPHEMERAL_SIGNING_SECRET;
 }
 
 export function hashPasscode(passcode: string): string {

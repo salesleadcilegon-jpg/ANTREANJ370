@@ -31,6 +31,7 @@ import {
 import {
   getConfiguredSpreadsheetId,
   getPersistenceMode,
+  hydrateDatabaseFromGoogleSheet,
   mutateEnvelope,
   pullSmtMasterFromGoogleSheet,
   pushSnapshotWithOAuthToken,
@@ -359,6 +360,86 @@ export function createApiHandler(): ApiRequestHandler {
         }
 
         sendJson(res, 400, { ok: false, error: 'Role login tidak valid.' });
+        return;
+      }
+
+      // Google OAuth verified Admin login (checks Google tokeninfo + spreadsheet edit permission / allowlist)
+      if (method === 'POST' && pathname === '/api/auth/google-admin') {
+        const body = await readJsonBody(req);
+        const tokenFromHeader = req.headers['x-google-access-token'];
+        const googleAccessToken = (
+          typeof tokenFromHeader === 'string'
+            ? tokenFromHeader
+            : typeof body.googleAccessToken === 'string'
+              ? body.googleAccessToken
+              : ''
+        ).trim();
+
+        if (!googleAccessToken) {
+          sendJson(res, 400, { ok: false, error: 'Token akses Google wajib disertakan.' });
+          return;
+        }
+
+        try {
+          const infoRes = await fetch(
+            `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(googleAccessToken)}`,
+          );
+          const info = (await infoRes.json().catch(() => ({}))) as {
+            email?: string;
+            email_verified?: string;
+            error_description?: string;
+          };
+          if (!infoRes.ok || !info.email || info.email_verified !== 'true') {
+            sendJson(res, 401, {
+              ok: false,
+              error: info.error_description || 'Token Google tidak valid atau email belum terverifikasi.',
+            });
+            return;
+          }
+
+          const verifiedEmail = info.email.toLowerCase();
+          const allowlistRaw = process.env.ADMIN_GOOGLE_EMAILS?.trim();
+          const allowlist = allowlistRaw
+            ? allowlistRaw.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean)
+            : [];
+
+          let authorized = allowlist.includes(verifiedEmail);
+          if (!authorized) {
+            // Confirm user holds edit permission on the configured store spreadsheet via Google Drive API
+            const spreadsheetId = getConfiguredSpreadsheetId();
+            const driveRes = await fetch(
+              `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(spreadsheetId)}?fields=capabilities(canEdit)`,
+              { headers: { Authorization: `Bearer ${googleAccessToken}` } },
+            );
+            if (driveRes.ok) {
+              const driveMeta = (await driveRes.json().catch(() => ({}))) as {
+                capabilities?: { canEdit?: boolean };
+              };
+              authorized = Boolean(driveMeta.capabilities?.canEdit);
+            }
+          }
+
+          if (!authorized) {
+            sendJson(res, 403, {
+              ok: false,
+              error: `Akun ${info.email} tidak memiliki izin editor pada Spreadsheet toko ini.`,
+            });
+            return;
+          }
+
+          const displayName = `Admin (${info.email})`;
+          const token = signAuthToken({ role: 'ADMIN', displayName });
+          sendJson(res, 200, {
+            ok: true,
+            token,
+            user: { role: 'ADMIN', displayName },
+          });
+        } catch (err) {
+          sendJson(res, 502, {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Gagal memverifikasi akun Google.',
+          });
+        }
         return;
       }
 
@@ -804,6 +885,48 @@ export function createApiHandler(): ApiRequestHandler {
           source: pulled.source,
           spreadsheetId: pulled.spreadsheetId,
           count: pulled.records.length,
+          snapshot: buildPublicSnapshot(out, true),
+        });
+        return;
+      }
+
+      // Admin: Pull ALL 7 tabs from Google Sheets into server state
+      if (method === 'POST' && pathname === '/api/admin/sync-all-from-sheet') {
+        const authUser = authenticateRoles(req, res, 'ADMIN');
+        if (!authUser) return;
+
+        const body = await readJsonBody(req);
+        const spreadsheetUrlOrId =
+          typeof body.spreadsheetUrl === 'string' ? body.spreadsheetUrl.trim() : '';
+        const tokenFromHeader = req.headers['x-google-access-token'];
+        const googleAccessToken = (
+          typeof tokenFromHeader === 'string'
+            ? tokenFromHeader
+            : typeof body.googleAccessToken === 'string'
+              ? body.googleAccessToken
+              : ''
+        ).trim();
+
+        const hydrated = await hydrateDatabaseFromGoogleSheet(
+          spreadsheetUrlOrId || undefined,
+          googleAccessToken || undefined,
+        );
+        if (!hydrated.ok) {
+          sendJson(res, 502, { ok: false, error: hydrated.error });
+          return;
+        }
+
+        const out = await mutateEnvelope(async (env) => {
+          env.db = hydrated.db;
+          return { envelope: env, changed: true, result: env.db };
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          source: hydrated.source,
+          spreadsheetId: hydrated.spreadsheetId,
+          sessions: out.buddySessions.length,
+          transactions: out.transactions.length,
           snapshot: buildPublicSnapshot(out, true),
         });
         return;

@@ -165,15 +165,15 @@ export function PublicQueueDisplay({
 
       {/* Top Display Info & Audio Bar */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-        <div className="pointer-events-auto rounded-2xl bg-[#16261B]/88 border border-[#EADBBF]/18 px-4 py-2.5">
-          <p className="text-[11px] font-medium tracking-wider text-[#FF3B1A] uppercase">
+        <div className="pointer-events-auto rounded-2xl glass-panel px-4 py-2.5">
+          <p className="text-[11px] font-bold tracking-wider text-[#FF3B1A] uppercase">
             {snapshot.settings.storeName} · Antrian FIFO 3D
           </p>
           <div className="flex items-center gap-3">
-            <h1 className="text-lg sm:text-xl font-bold text-[#EADBBF] tracking-tight">
+            <h1 className="text-lg sm:text-xl font-bold text-[#233A2B] tracking-tight">
               Tampilan Antrian Langsung
             </h1>
-            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-[#EADBBF]/70">
+            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-[#233A2B]/70">
               <Move3d className="w-3.5 h-3.5 text-[#FF3B1A]" />
               Geser atau klik kartu 3D
             </span>
@@ -192,13 +192,13 @@ export function PublicQueueDisplay({
               Voice Studio
             </Button3D>
           ) : (
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#233A2B]/92 border border-[#EADBBF]/20 shrink-0">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 shadow-sm shrink-0">
               <button
                 type="button"
                 onClick={() =>
                   onUpdateAudioSettings({ announcementEnabled: !audioSettings.announcementEnabled })
                 }
-                className="p-1.5 rounded-lg text-[#EADBBF] hover:bg-white/10 cursor-pointer"
+                className="p-1.5 rounded-lg text-[#233A2B] hover:bg-[#233A2B]/10 cursor-pointer"
                 aria-label={
                   audioSettings.announcementEnabled
                     ? 'Nonaktifkan Pengumuman Suara'
@@ -208,20 +208,20 @@ export function PublicQueueDisplay({
                 {audioSettings.announcementEnabled ? (
                   <Volume2 className="w-4 h-4 text-[#FF3B1A]" />
                 ) : (
-                  <VolumeX className="w-4 h-4 text-[#EADBBF]/40" />
+                  <VolumeX className="w-4 h-4 text-[#233A2B]/40" />
                 )}
               </button>
 
               <button
                 type="button"
                 onClick={() => onUpdateAudioSettings({ bellEnabled: !audioSettings.bellEnabled })}
-                className="p-1.5 rounded-lg text-[#EADBBF] hover:bg-white/10 cursor-pointer"
+                className="p-1.5 rounded-lg text-[#233A2B] hover:bg-[#233A2B]/10 cursor-pointer"
                 aria-label={audioSettings.bellEnabled ? 'Nonaktifkan Bel' : 'Aktifkan Bel'}
               >
                 {audioSettings.bellEnabled ? (
-                  <Bell className="w-4 h-4 text-[#EADBBF]" />
+                  <Bell className="w-4 h-4 text-[#233A2B]" />
                 ) : (
-                  <BellOff className="w-4 h-4 text-[#EADBBF]/40" />
+                  <BellOff className="w-4 h-4 text-[#233A2B]/40" />
                 )}
               </button>
 
@@ -244,7 +244,7 @@ export function PublicQueueDisplay({
                   })
                 }
                 aria-label="Pilih Karakter Suara Bandara"
-                className="px-2 py-1 rounded-lg bg-[#16261B] border border-[#EADBBF]/20 text-[11px] font-semibold text-[#EADBBF] cursor-pointer focus:outline-none focus:border-[#FF3B1A]"
+                className="px-2 py-1 rounded-lg bg-white border border-[#233A2B]/20 text-[11px] font-semibold text-[#233A2B] cursor-pointer focus:outline-none focus:border-[#FF3B1A]"
               >
                 <option value="Zephyr">Bandara Lembut</option>
                 <option value="Kore">Terminal Hangat</option>
@@ -266,7 +266,7 @@ export function PublicQueueDisplay({
           <button
             type="button"
             onClick={onReplayTeaser}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#233A2B]/92 border border-[#EADBBF]/20 text-xs font-semibold text-[#EADBBF] hover:border-[#FF3B1A]/60 cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#FF3B1A]/70 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
             aria-label="Putar Teaser 12 Detik"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#FF3B1A]" />
@@ -276,7 +276,7 @@ export function PublicQueueDisplay({
           <button
             type="button"
             onClick={handleToggleFullscreen}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#233A2B]/92 border border-[#EADBBF]/20 text-xs font-semibold text-[#EADBBF] hover:border-[#FF3B1A]/60 cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#FF3B1A]/70 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
             aria-label={isFullscreen ? 'Keluar Fullscreen' : 'Mode Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -290,15 +290,15 @@ export function PublicQueueDisplay({
 
       {/* Middle Zone: Keep Center 3D Photo Cards Unobstructed + Compact Right Queue Rail */}
       <div className="relative z-10 my-4 flex flex-col lg:flex-row items-end lg:items-center justify-between gap-5 flex-1">
-        {/* Bottom-Left Compact Spotlight Readout (never covers center 3D card) */}
+        {/* Bottom-Left Compact Spotlight Readout */}
         <div className="pointer-events-auto w-full lg:w-80 self-end">
           {spotlightSmt ? (
-            <div className="rounded-2xl border border-[#EADBBF]/22 bg-[#16261B]/90 p-4 shadow-xl">
+            <div className="rounded-2xl glass-panel p-4">
               <div className="flex items-center justify-between text-[11px] mb-2.5">
                 <span className="font-bold tracking-wider text-[#FF3B1A] uppercase">
                   {spotlightRank === 1 ? 'Giliran #1 · Siap Tugas' : `Inspeksi Posisi #${spotlightRank}`}
                 </span>
-                <span className="font-mono-tabular text-[#EADBBF]/75">
+                <span className="font-mono-tabular font-semibold text-[#233A2B]/70">
                   {spotlightSmt.employeeId}
                 </span>
               </div>
@@ -311,13 +311,13 @@ export function PublicQueueDisplay({
                   highlight={spotlightRank === 1}
                 />
                 <div className="min-w-0">
-                  <h2 className="text-base font-bold text-[#EADBBF] truncate">
+                  <h2 className="text-base font-bold text-[#233A2B] truncate">
                     {spotlightSmt.smtName}
                   </h2>
-                  <p className="text-xs text-[#EADBBF]/70 truncate">
+                  <p className="text-xs text-[#233A2B]/70 truncate">
                     {spotlightMaster?.specialty || 'Sales Marketing Team'}
                   </p>
-                  <p className="mt-1 text-xs font-semibold text-[#FF3B1A]">
+                  <p className="mt-1 text-xs font-bold text-[#FF3B1A]">
                     {spotlightRank === 1
                       ? nextSlot
                         ? `${nextSlot} · ${nextSlotConfig?.entranceName}`
@@ -328,7 +328,7 @@ export function PublicQueueDisplay({
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-[#EADBBF]/20 bg-[#16261B]/90 p-4 text-xs text-[#EADBBF]/80">
+            <div className="rounded-2xl glass-panel p-4 text-xs font-medium text-[#233A2B]/80">
               {snapshot.settings.systemStatus === 'OPEN'
                 ? 'Semua SMT sedang bertugas atau antrian kosong.'
                 : `Status Operasional: ${snapshot.settings.systemStatus} (22:10 WIB).`}
@@ -337,18 +337,18 @@ export function PublicQueueDisplay({
         </div>
 
         {/* Right Side: Next 5-10 SMT Queue Cards */}
-        <div className="pointer-events-auto w-full lg:w-80 rounded-2xl border border-[#EADBBF]/18 bg-[#16261B]/90 p-4 shadow-xl">
+        <div className="pointer-events-auto w-full lg:w-80 rounded-2xl glass-panel p-4">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-xs font-bold tracking-wider text-[#EADBBF] uppercase">
+            <h3 className="text-xs font-bold tracking-wider text-[#233A2B] uppercase">
               Antrian Berikutnya ({upcomingQueue.length})
             </h3>
-            <span className="text-[11px] font-mono-tabular text-[#EADBBF]/70">
+            <span className="text-[11px] font-mono-tabular font-semibold text-[#233A2B]/65">
               Total: {snapshot.waitingQueue.length}
             </span>
           </div>
 
           {upcomingQueue.length === 0 ? (
-            <div className="py-5 text-center text-xs text-[#EADBBF]/65">
+            <div className="py-5 text-center text-xs text-[#233A2B]/65">
               Belum ada SMT tambahan di daftar tunggu.
             </div>
           ) : (
@@ -365,8 +365,8 @@ export function PublicQueueDisplay({
                     }
                     className={`w-full text-left flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-[#233A2B] border-[#FF3B1A]'
-                        : 'bg-[#1D3124]/85 border-[#EADBBF]/12 hover:border-[#EADBBF]/35'
+                        ? 'bg-[#233A2B] border-[#FF3B1A] text-[#EADBBF]'
+                        : 'bg-white/80 border-[#233A2B]/12 hover:border-[#233A2B]/35 text-[#233A2B]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -380,10 +380,10 @@ export function PublicQueueDisplay({
                         size="sm"
                       />
                       <div className="min-w-0">
-                        <div className="text-xs font-semibold text-[#EADBBF] truncate">
+                        <div className={`text-xs font-bold truncate ${isSelected ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
                           {item.smtName}
                         </div>
-                        <div className="text-[11px] text-[#EADBBF]/60 font-mono-tabular">
+                        <div className={`text-[11px] font-mono-tabular ${isSelected ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/60'}`}>
                           {item.employeeId} · Seq #{item.queueNumber}
                         </div>
                       </div>
@@ -410,43 +410,59 @@ export function PublicQueueDisplay({
             return (
               <div
                 key={slotCode}
-                className={`rounded-2xl border p-3.5 transition-colors ${
+                className={`rounded-2xl border p-3.5 transition-colors backdrop-blur-md shadow-sm ${
                   active
-                    ? 'bg-[#2C1A16]/92 border-[#FF3B1A]/75'
+                    ? 'bg-[#FFE4DE]/95 border-[#FF3B1A]/75'
                     : isNext
-                      ? 'bg-[#233A2B]/94 border-[#EADBBF]/55'
-                      : 'bg-[#18291E]/92 border-[#EADBBF]/15'
+                      ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
+                      : 'bg-[#FAF4E9]/92 border-[#233A2B]/15'
                 }`}
               >
                 <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-mono-tabular font-bold text-[#EADBBF]">{slotCode}</span>
+                  <span
+                    className={`font-mono-tabular font-bold ${
+                      isNext && !active ? 'text-[#EADBBF]' : 'text-[#233A2B]'
+                    }`}
+                  >
+                    {slotCode}
+                  </span>
                   <span
                     className={
                       active
-                        ? 'text-[#FF3B1A] font-bold'
+                        ? 'text-[#B8250D] font-bold'
                         : isNext
-                          ? 'text-[#EADBBF] font-semibold'
-                          : 'text-[#EADBBF]/60'
+                          ? 'text-[#FF3B1A] font-bold'
+                          : 'text-[#233A2B]/55 font-semibold'
                     }
                   >
                     {active ? 'SEDANG BUDDY' : isNext ? 'ROTASI NEXT' : 'STANDBY'}
                   </span>
                 </div>
-                <div className="text-[11px] text-[#EADBBF]/65 mb-1.5">
+                <div
+                  className={`text-[11px] mb-1.5 ${
+                    isNext && !active ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/65'
+                  }`}
+                >
                   {slotCfg?.entranceName ??
                     (slotCode === 'L2-A' ? 'Gate Entrance 2, Floor 2' : 'Gate Entrance 1, Floor 1')}
                 </div>
                 {active ? (
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#EADBBF]/12">
-                    <span className="text-xs font-bold text-[#EADBBF] truncate">
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#FF3B1A]/25">
+                    <span className="text-xs font-bold text-[#233A2B] truncate">
                       {active.smtName}
                     </span>
-                    <span className="text-xs font-mono-tabular text-[#FF3B1A] shrink-0">
+                    <span className="text-xs font-mono-tabular font-bold text-[#B8250D] shrink-0">
                       {formatDurationSeconds(elapsedSec)}
                     </span>
                   </div>
                 ) : (
-                  <div className="pt-1.5 border-t border-[#EADBBF]/12 text-[11px] text-[#EADBBF]/70">
+                  <div
+                    className={`pt-1.5 border-t text-[11px] ${
+                      isNext
+                        ? 'border-[#EADBBF]/20 text-[#EADBBF]/85'
+                        : 'border-[#233A2B]/10 text-[#233A2B]/70'
+                    }`}
+                  >
                     {slotCfg?.shortLabel} · Siap Menerima SMT
                   </div>
                 )}
@@ -455,18 +471,18 @@ export function PublicQueueDisplay({
           })}
         </div>
 
-        <div className="md:col-span-3 rounded-2xl border border-[#EADBBF]/18 bg-[#18291E]/92 p-3.5 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#EADBBF]/75">
-            <span>Buddy Aktif</span>
+        <div className="md:col-span-3 rounded-2xl glass-panel p-3.5 flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs text-[#233A2B]/75">
+            <span className="font-medium">Buddy Aktif</span>
             <span className="font-mono-tabular font-bold text-[#FF3B1A]">
               {snapshot.activeSessions.length} / 3 Slot
             </span>
           </div>
-          <div className="my-1.5 flex items-center gap-2 text-xl font-bold font-mono-tabular text-[#EADBBF]">
+          <div className="my-1.5 flex items-center gap-2 text-xl font-bold font-mono-tabular text-[#233A2B]">
             <Clock className="w-4 h-4 text-[#FF3B1A] shrink-0" />
             <span>{clockWib.time} WIB</span>
           </div>
-          <div className="text-[11px] text-[#EADBBF]/65 font-mono-tabular">
+          <div className="text-[11px] text-[#233A2B]/65 font-mono-tabular">
             {clockWib.date} · Tutup {snapshot.settings.closingTimeWib} WIB
           </div>
         </div>

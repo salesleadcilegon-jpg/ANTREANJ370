@@ -6,6 +6,7 @@ import {
   Code2,
   Copy,
   CornerDownRight,
+  DatabaseBackup,
   Download,
   FileSpreadsheet,
   Link2,
@@ -31,10 +32,12 @@ import {
   apiDownloadXlsxTemplate,
   apiFetchGasCode,
   apiGetSheetsInfo,
+  apiLoginWithGoogleAdmin,
   apiMoveQueue,
   apiNewOperationalDay,
   apiPushSnapshotToSheet,
   apiRegisterSmtToQueue,
+  apiSyncAllFromSheet,
   apiSyncSmtFromSheet,
   apiTestGasSync,
   apiUpdateSettings,
@@ -55,14 +58,48 @@ interface AdminConsoleProps {
   authUser: AuthSessionUser;
   onSnapshotUpdate: (next: PublicQueueSnapshot) => void;
   onRequireLogin: () => void;
+  onAuthenticated: (user: AuthSessionUser) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
+
+function GoogleIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 48 48"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <path
+        fill="#EA4335"
+        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+      />
+      <path
+        fill="#4285F4"
+        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+      />
+      <path
+        fill="#34A853"
+        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+      />
+    </svg>
+  );
+}
+
+const INPUT_CLASS =
+  'px-3 py-2 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]';
 
 export function AdminConsole({
   snapshot,
   authUser,
   onSnapshotUpdate,
   onRequireLogin,
+  onAuthenticated,
   onNotify,
 }: AdminConsoleProps) {
   const [closingTime, setClosingTime] = useState(snapshot.settings.closingTimeWib);
@@ -113,20 +150,67 @@ export function AdminConsole({
       .catch(() => {});
   }, [authUser.role]);
 
+  const handleDirectGoogleAdminLogin = async () => {
+    setBusy('GOOGLE_ADMIN_LOGIN');
+    try {
+      let token = googleToken ?? getGoogleWorkspaceAccessToken();
+      if (!token) {
+        const result = await signInWithGoogleWorkspace();
+        setGoogleUser(result.user);
+        setGoogleToken(result.accessToken);
+        token = result.accessToken;
+      }
+      const res = await apiLoginWithGoogleAdmin(token);
+      onAuthenticated(res.user);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Login Google Admin gagal.';
+      if (/unauthorized-domain/i.test(msg)) {
+        onNotify(
+          'error',
+          'Domain belum terdaftar di Firebase Authorized Domains. Tambahkan domain Vercel/app Anda di Firebase Console.',
+        );
+      } else {
+        onNotify('error', msg);
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (authUser.role !== 'ADMIN') {
     return (
       <div className="max-w-xl mx-auto px-6 py-16 text-center">
-        <div className="rounded-3xl glass-panel p-8 space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-[#FF3B1A]/15 border border-[#FF3B1A]/40 flex items-center justify-center mx-auto">
+        <div className="rounded-3xl glass-panel p-8 space-y-5">
+          <div className="w-14 h-14 rounded-2xl bg-[#FF3B1A]/12 border border-[#FF3B1A]/35 flex items-center justify-center mx-auto">
             <Lock className="w-7 h-7 text-[#FF3B1A]" />
           </div>
-          <h1 className="text-2xl font-bold text-[#EADBBF]">Akses Khusus Administrator</h1>
-          <p className="text-sm text-[#EADBBF]/75">
-            Pengelolaan data master SMT, pengaturan slot standby, pembatalan sesi, koreksi transaksi, dan closing harian memerlukan autentikasi peran ADMIN.
-          </p>
-          <Button3D variant="emerald" onClick={onRequireLogin} icon={<ShieldCheck className="w-4 h-4" />}>
-            Masuk sebagai Admin
-          </Button3D>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-bold text-[#233A2B]">Akses Khusus Administrator</h1>
+            <p className="text-sm text-[#233A2B]/75 leading-relaxed">
+              Masuk langsung dengan akun Gmail yang memiliki akses edit Google Sheets toko, atau gunakan Passcode Admin.
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+            <button
+              type="button"
+              disabled={busy === 'GOOGLE_ADMIN_LOGIN'}
+              onClick={() => void handleDirectGoogleAdminLogin()}
+              className="gsi-material-button inline-flex items-center justify-center gap-2.5 px-5 py-2.5 rounded-xl bg-white text-[#1f1f1f] border border-[#747775]/40 text-sm font-semibold shadow-sm hover:bg-[#f7f8f8] disabled:opacity-60 cursor-pointer w-full sm:w-auto whitespace-nowrap"
+            >
+              <GoogleIcon />
+              <span>
+                {busy === 'GOOGLE_ADMIN_LOGIN' ? 'Memverifikasi...' : 'Sign in with Google'}
+              </span>
+            </button>
+            <Button3D
+              variant="navy"
+              onClick={onRequireLogin}
+              icon={<ShieldCheck className="w-4 h-4" />}
+              className="w-full sm:w-auto"
+            >
+              Masuk via Passcode
+            </Button3D>
+          </div>
         </div>
       </div>
     );
@@ -340,6 +424,28 @@ export function AdminConsole({
     }
   };
 
+  const handleSyncAllFromSheet = async () => {
+    setBusy('SHEET_PULL_ALL');
+    try {
+      const res = await apiSyncAllFromSheet(
+        sheetUrl.trim() || undefined,
+        googleToken ?? getGoogleWorkspaceAccessToken() ?? undefined,
+      );
+      onSnapshotUpdate(res.snapshot);
+      setLastSheetSyncInfo(
+        `Semua 7 tab dimuat via ${res.source}: ${res.sessions} sesi · ${res.transactions} transaksi`,
+      );
+      onNotify(
+        'success',
+        `Semua 7 tab berhasil dimuat dari Google Sheets (${res.sessions} sesi, ${res.transactions} transaksi).`,
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal memuat semua 7 tab dari Google Sheets.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleSyncSmtFromSheet = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy('SHEET_PULL');
@@ -392,13 +498,13 @@ export function AdminConsole({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#EADBBF]/15">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#233A2B]/15">
         <div>
-          <p className="text-xs font-semibold text-[#FF3B1A] uppercase tracking-wider">
+          <p className="text-xs font-bold text-[#FF3B1A] uppercase tracking-wider">
             Konsol Administrator · Backend Mode: {snapshot.persistenceMode}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#EADBBF] tracking-tight">
-            Manajemen Antrian, SMT & Closing {snapshot.settings.closingTimeWib} WIB
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#233A2B] tracking-tight">
+            Manajemen Antrian, SMT &amp; Closing {snapshot.settings.closingTimeWib} WIB
           </h1>
         </div>
 
@@ -427,7 +533,7 @@ export function AdminConsole({
       {snapshot.activeSessions.length > 0 && (
         <div className="rounded-2xl glass-panel p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+            <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
               Sesi Buddy Aktif Saat Ini ({snapshot.activeSessions.length} / 3 Slot)
             </h2>
             <input
@@ -436,21 +542,21 @@ export function AdminConsole({
               onChange={(e) => setCancelReason(e.target.value)}
               placeholder="Alasan pembatalan supervisor (opsional)"
               aria-label="Alasan pembatalan supervisor"
-              className="px-3 py-1.5 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-xs text-[#EADBBF] placeholder:text-[#EADBBF]/40 w-full sm:w-72"
+              className={`${INPUT_CLASS} text-xs w-full sm:w-72`}
             />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {snapshot.activeSessions.map((sess) => (
               <div
                 key={sess.sessionId}
-                className="rounded-xl bg-[#16261B] border border-[#FF3B1A]/40 p-3.5 flex items-center justify-between gap-3"
+                className="rounded-xl bg-[#FFE4DE] border border-[#FF3B1A]/45 p-3.5 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-mono-tabular text-[#FF3B1A] font-bold">
+                  <div className="text-xs font-mono-tabular text-[#B8250D] font-bold">
                     {sess.standbySlot} · {sess.employeeId}
                   </div>
-                  <div className="text-sm font-bold text-[#EADBBF] truncate">{sess.smtName}</div>
-                  <div className="text-[11px] text-[#EADBBF]/65">{sess.entrance}</div>
+                  <div className="text-sm font-bold text-[#233A2B] truncate">{sess.smtName}</div>
+                  <div className="text-[11px] text-[#233A2B]/70">{sess.entrance}</div>
                 </div>
                 <Button3D
                   variant="crimson"
@@ -470,21 +576,21 @@ export function AdminConsole({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Queue Reorder & Register */}
         <div className="lg:col-span-6 rounded-2xl glass-panel p-5 space-y-4">
-          <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+          <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
             Pengaturan Urutan Antrian FIFO ({snapshot.waitingQueue.length})
           </h2>
           <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
             {snapshot.waitingQueue.map((q, idx) => (
               <div
                 key={q.queueId}
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/12"
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/85 border border-[#233A2B]/14"
               >
-                <div className="text-sm text-[#EADBBF] truncate">
+                <div className="text-sm font-medium text-[#233A2B] truncate">
                   <span className="font-mono-tabular text-[#FF3B1A] font-bold mr-2">
                     #{idx + 1}
                   </span>
                   {q.smtName}{' '}
-                  <span className="text-xs font-mono-tabular text-[#EADBBF]/60">
+                  <span className="text-xs font-mono-tabular text-[#233A2B]/55">
                     ({q.employeeId})
                   </span>
                 </div>
@@ -496,10 +602,10 @@ export function AdminConsole({
                       const next = await apiMoveQueue(q.employeeId, 'UP');
                       onSnapshotUpdate(next);
                     }}
-                    className="p-1.5 rounded-lg bg-[#233A2B] hover:bg-[#2E4B38] disabled:opacity-30 cursor-pointer"
+                    className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] disabled:opacity-30 cursor-pointer"
                     aria-label={`Naikkan ${q.smtName}`}
                   >
-                    <ArrowUp className="w-3.5 h-3.5 text-[#EADBBF]" />
+                    <ArrowUp className="w-3.5 h-3.5 text-[#233A2B]" />
                   </button>
                   <button
                     type="button"
@@ -508,10 +614,10 @@ export function AdminConsole({
                       const next = await apiMoveQueue(q.employeeId, 'DOWN');
                       onSnapshotUpdate(next);
                     }}
-                    className="p-1.5 rounded-lg bg-[#233A2B] hover:bg-[#2E4B38] disabled:opacity-30 cursor-pointer"
+                    className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] disabled:opacity-30 cursor-pointer"
                     aria-label={`Turunkan ${q.smtName}`}
                   >
-                    <ArrowDown className="w-3.5 h-3.5 text-[#EADBBF]" />
+                    <ArrowDown className="w-3.5 h-3.5 text-[#233A2B]" />
                   </button>
                   <button
                     type="button"
@@ -519,7 +625,7 @@ export function AdminConsole({
                       const next = await apiMoveQueue(q.employeeId, 'TAIL');
                       onSnapshotUpdate(next);
                     }}
-                    className="p-1.5 rounded-lg bg-[#233A2B] hover:bg-[#2E4B38] cursor-pointer"
+                    className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] cursor-pointer"
                     aria-label={`Pindahkan ${q.smtName} ke ekor`}
                     title="Pindah ke ekor antrian"
                   >
@@ -530,8 +636,8 @@ export function AdminConsole({
             ))}
           </div>
 
-          <div className="pt-3 border-t border-[#EADBBF]/12">
-            <div className="text-xs text-[#EADBBF]/65 mb-2">Daftarkan SMT ke Antrian Hari Ini:</div>
+          <div className="pt-3 border-t border-[#233A2B]/14">
+            <div className="text-xs font-medium text-[#233A2B]/70 mb-2">Daftarkan SMT ke Antrian Hari Ini:</div>
             <div className="flex flex-wrap gap-2">
               {snapshot.smtMaster
                 .filter(
@@ -553,7 +659,7 @@ export function AdminConsole({
                         onNotify('error', err instanceof Error ? err.message : 'Gagal mendaftarkan.');
                       }
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FF3B1A]/18 hover:bg-[#FF3B1A]/30 text-[#EADBBF] text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FF3B1A]/12 hover:bg-[#FF3B1A]/22 border border-[#FF3B1A]/30 text-[#233A2B] text-xs font-semibold cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5 text-[#FF3B1A]" />
                     {m.smtName}
@@ -565,12 +671,12 @@ export function AdminConsole({
 
         {/* Standby Positions & 22:10 WIB Closing Config */}
         <div className="lg:col-span-6 rounded-2xl glass-panel p-5 space-y-4">
-          <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
-            Konfigurasi Posisi Standby & Closing (SYSTEM_SETTINGS)
+          <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
+            Konfigurasi Posisi Standby &amp; Closing (SYSTEM_SETTINGS)
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="closing-time-input" className="block text-xs text-[#EADBBF]/65 mb-1">
+              <label htmlFor="closing-time-input" className="block text-xs font-medium text-[#233A2B]/75 mb-1">
                 Jam Closing Harian (WIB)
               </label>
               <input
@@ -578,12 +684,12 @@ export function AdminConsole({
                 type="time"
                 value={closingTime}
                 onChange={(e) => setClosingTime(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm font-mono-tabular text-[#EADBBF]"
+                className={`${INPUT_CLASS} w-full font-mono-tabular`}
               />
             </div>
             <div>
-              <div className="text-xs text-[#EADBBF]/65 mb-1">Pointer Rotasi Aktif</div>
-              <div className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm font-mono-tabular text-[#FF3B1A]">
+              <div className="text-xs font-medium text-[#233A2B]/75 mb-1">Pointer Rotasi Aktif</div>
+              <div className="px-3 py-2 rounded-xl bg-[#EADBBF]/80 border border-[#233A2B]/15 text-sm font-mono-tabular font-bold text-[#FF3B1A]">
                 next_dispatch_index = {snapshot.settings.nextDispatchIndex}
               </div>
             </div>
@@ -593,15 +699,15 @@ export function AdminConsole({
             {slots.map((slot, idx) => (
               <div
                 key={slot.slotCode}
-                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#16261B] border border-[#EADBBF]/12"
+                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/85 border border-[#233A2B]/14"
               >
                 <div>
-                  <div className="text-sm font-mono-tabular font-bold text-[#EADBBF]">
+                  <div className="text-sm font-mono-tabular font-bold text-[#233A2B]">
                     {slot.slotCode} · {slot.entranceName}
                   </div>
-                  <div className="text-xs text-[#EADBBF]/65">{slot.shortLabel}</div>
+                  <div className="text-xs text-[#233A2B]/65">{slot.shortLabel}</div>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs text-[#EADBBF]/85 cursor-pointer">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#233A2B] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={slot.active}
@@ -631,7 +737,7 @@ export function AdminConsole({
 
         {/* SMT Master Management */}
         <div className="lg:col-span-6 rounded-2xl glass-panel p-5 space-y-4">
-          <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+          <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
             Tambah / Perbarui SMT Master (SMT_MASTER)
           </h2>
           <form onSubmit={handleAddSmt} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -640,26 +746,26 @@ export function AdminConsole({
               placeholder="Employee ID (mis. SMT-109)"
               value={newSmtId}
               onChange={(e) => setNewSmtId(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+              className={INPUT_CLASS}
             />
             <input
               type="text"
               placeholder="Nama Lengkap SMT"
               value={newSmtName}
               onChange={(e) => setNewSmtName(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+              className={INPUT_CLASS}
             />
             <input
               type="text"
               placeholder="Spesialisasi (opsional)"
               value={newSmtSpecialty}
               onChange={(e) => setNewSmtSpecialty(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+              className={INPUT_CLASS}
             />
             <select
               value={newSmtRole}
               onChange={(e) => setNewSmtRole(e.target.value as SmtMasterRecord['role'])}
-              className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+              className={INPUT_CLASS}
             >
               <option value="SMT">SMT</option>
               <option value="SENIOR_SMT">Senior SMT</option>
@@ -670,14 +776,14 @@ export function AdminConsole({
               placeholder="URL Foto Profil (opsional)"
               value={newSmtPhotoUrl}
               onChange={(e) => setNewSmtPhotoUrl(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF] sm:col-span-2"
+              className={`${INPUT_CLASS} sm:col-span-2`}
             />
             <input
               type="password"
               placeholder="Set / Reset PIN (min 4 digit)"
               value={newSmtPin}
               onChange={(e) => setNewSmtPin(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+              className={INPUT_CLASS}
             />
             <Button3D type="submit" variant="emerald" size="sm" loading={busy === 'ADDSMT'}>
               Simpan SMT
@@ -687,14 +793,14 @@ export function AdminConsole({
 
         {/* Manual Transaction Correction */}
         <div className="lg:col-span-6 rounded-2xl glass-panel p-5 space-y-4">
-          <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+          <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
             Koreksi Transaksi Manual (Audit Logged)
           </h2>
           <form onSubmit={handleCorrectTx} className="space-y-3">
             <select
               value={corrTxId}
               onChange={(e) => setCorrTxId(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+              className={`${INPUT_CLASS} w-full`}
             >
               <option value="">Pilih Transaksi untuk Dikoreksi...</option>
               {snapshot.allTransactions.map((t) => (
@@ -710,17 +816,17 @@ export function AdminConsole({
                 placeholder="Nominal Baru (Rp)"
                 value={corrAmount}
                 onChange={(e) => setCorrAmount(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm font-mono-tabular text-[#EADBBF]"
+                className={`${INPUT_CLASS} font-mono-tabular`}
               />
               <input
                 type="text"
                 placeholder="Alasan Koreksi"
                 value={corrReason}
                 onChange={(e) => setCorrReason(e.target.value)}
-                className="px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+                className={INPUT_CLASS}
               />
             </div>
-            <Button3D type="submit" variant="amber" size="sm" loading={busy === 'CORR'}>
+            <Button3D type="submit" variant="navy" size="sm" loading={busy === 'CORR'}>
               Simpan Koreksi
             </Button3D>
           </form>
@@ -731,15 +837,15 @@ export function AdminConsole({
       <div className="rounded-2xl glass-panel p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#FF3B1A]">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#FF3B1A]">
               <FileSpreadsheet className="w-4 h-4" />
               Google Spreadsheet (.xlsx) &amp; Apps Script (Code.gs)
             </div>
-            <h2 className="text-base font-bold text-[#EADBBF]">
-              Ekspor Template 7-Sheet, Salin Code.gs &amp; Uji Link Web App GAS
+            <h2 className="text-base font-bold text-[#233A2B]">
+              Sinkronisasi 7 Tab Live, Ekspor Template &amp; Web App GAS
             </h2>
-            <p className="text-xs text-[#EADBBF]/70 max-w-2xl">
-              Unduh workbook <span className="font-mono-tabular text-[#EADBBF]">BUDDY_QUEUE_Informa_Cilegon.xlsx</span> (7 tab lengkap dengan data SMT &amp; transaksi berjalan) dan tempel <span className="font-mono-tabular text-[#EADBBF]">Code.gs</span> ke Extensions &rarr; Apps Script di Google Sheets Anda, lalu deploy sebagai Web App.
+            <p className="text-xs text-[#233A2B]/75 max-w-2xl">
+              Unduh workbook <span className="font-mono-tabular font-semibold text-[#233A2B]">BUDDY_QUEUE_Informa_Cilegon.xlsx</span> (7 tab lengkap dengan data SMT &amp; transaksi berjalan) dan tempel <span className="font-mono-tabular font-semibold text-[#233A2B]">Code.gs</span> ke Extensions &rarr; Apps Script di Google Sheets Anda, lalu deploy sebagai Web App.
             </p>
           </div>
 
@@ -774,16 +880,16 @@ export function AdminConsole({
           </div>
         </div>
 
-        <div className="pt-3 border-t border-[#EADBBF]/12 space-y-4">
+        <div className="pt-3 border-t border-[#233A2B]/14 space-y-4">
           {/* Official-style Sign in with Google for direct Google Sheets & Drive API */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#16261B] border border-[#EADBBF]/16 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white/85 border border-[#233A2B]/16 px-4 py-3">
             <div className="space-y-0.5 min-w-0">
-              <div className="text-xs font-bold text-[#EADBBF]">
+              <div className="text-xs font-bold text-[#233A2B]">
                 {googleUser && googleToken
                   ? `Akun Google Terhubung: ${googleUser.email ?? googleUser.displayName}`
                   : 'Hubungkan Google Drive & Google Sheets'}
               </div>
-              <p className="text-[11px] text-[#EADBBF]/65">
+              <p className="text-[11px] text-[#233A2B]/70">
                 {googleUser && googleToken
                   ? 'Akses baca/tulis langsung aktif selama sesi ini (token disimpan aman di memori).'
                   : 'Masuk dengan akun Google agar Admin bisa membaca dan menulis langsung ke 7 tab Spreadsheet Anda.'}
@@ -807,48 +913,35 @@ export function AdminConsole({
                 onClick={handleGoogleSignIn}
                 className="gsi-material-button inline-flex items-center gap-2.5 px-4 py-2 rounded-xl bg-white text-[#1f1f1f] border border-[#747775]/40 text-xs font-semibold shadow-sm hover:bg-[#f7f8f8] disabled:opacity-60 cursor-pointer shrink-0 whitespace-nowrap"
               >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 48 48"
-                  aria-hidden="true"
-                  className="shrink-0"
-                >
-                  <path
-                    fill="#EA4335"
-                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                  />
-                </svg>
+                <GoogleIcon />
                 <span>{busy === 'GOOGLE_AUTH' ? 'Menghubungkan...' : 'Sign in with Google'}</span>
               </button>
             )}
           </div>
 
           <form onSubmit={handleSyncSmtFromSheet} className="space-y-2.5">
-            <label htmlFor="google-sheet-url" className="block text-xs font-semibold text-[#EADBBF]/85">
-              Sinkronisasi Langsung Profil <span className="font-mono-tabular text-[#FF3B1A]">SMT_MASTER (Kolom A–F)</span> dari Google Sheets
+            <label htmlFor="google-sheet-url" className="block text-xs font-semibold text-[#233A2B]">
+              Sinkronisasi Langsung dari Google Sheets (<span className="font-mono-tabular text-[#FF3B1A]">7 Tab Live &amp; SMT_MASTER A–F</span>)
             </label>
-            <div className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                id="google-sheet-url"
-                type="text"
-                value={sheetUrl}
-                onChange={(e) => setSheetUrl(e.target.value)}
-                placeholder="URL atau ID Google Sheets"
-                className="flex-1 px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/18 text-xs font-mono-tabular text-[#EADBBF] placeholder:text-[#EADBBF]/40"
-              />
+            <input
+              id="google-sheet-url"
+              type="text"
+              value={sheetUrl}
+              onChange={(e) => setSheetUrl(e.target.value)}
+              placeholder="URL atau ID Google Sheets"
+              className={`${INPUT_CLASS} w-full text-xs font-mono-tabular`}
+            />
+            <div className="flex flex-wrap gap-2.5">
+              <Button3D
+                type="button"
+                variant="navy"
+                size="sm"
+                loading={busy === 'SHEET_PULL_ALL'}
+                onClick={() => void handleSyncAllFromSheet()}
+                icon={<DatabaseBackup className="w-3.5 h-3.5" />}
+              >
+                Muat Semua 7 Tab dari Sheets
+              </Button3D>
               <Button3D
                 type="submit"
                 variant="amber"
@@ -876,17 +969,19 @@ export function AdminConsole({
               </Button3D>
             </div>
             {lastSheetSyncInfo && (
-              <p className="text-xs font-mono-tabular text-[#EADBBF]">{lastSheetSyncInfo}</p>
+              <p className="text-xs font-mono-tabular font-semibold text-[#233A2B]">
+                {lastSheetSyncInfo}
+              </p>
             )}
-            <p className="text-[11px] text-[#EADBBF]/65">
-              Struktur wajib kolom A sampai F: <span className="font-mono-tabular text-[#EADBBF]">Employee_ID · SMT_Name · Photo_URL · Active_Status · Role · Specialty</span>. Link Google Drive di kolom C otomatis dikonversi agar tampil tajam di kartu 3D.
+            <p className="text-[11px] text-[#233A2B]/70">
+              Struktur kolom A–F <span className="font-mono-tabular font-semibold text-[#233A2B]">SMT_MASTER</span>: Employee_ID · SMT_Name · Photo_URL · Active_Status · Role · Specialty.
             </p>
           </form>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-[#EADBBF]/12">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 border-t border-[#233A2B]/14">
           <form onSubmit={handleTestGasSync} className="lg:col-span-7 space-y-3">
-            <label htmlFor="gas-webapp-url" className="block text-xs font-semibold text-[#EADBBF]/80">
+            <label htmlFor="gas-webapp-url" className="block text-xs font-semibold text-[#233A2B]">
               Uji &amp; Sinkronkan Link Web App GAS Anda
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -896,14 +991,14 @@ export function AdminConsole({
                 placeholder="https://script.google.com/macros/s/.../exec"
                 value={gasUrl}
                 onChange={(e) => setGasUrl(e.target.value)}
-                className="sm:col-span-8 px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-xs font-mono-tabular text-[#EADBBF] placeholder:text-[#EADBBF]/40"
+                className={`${INPUT_CLASS} sm:col-span-8 text-xs font-mono-tabular`}
               />
               <input
                 type="password"
                 placeholder="Secret GAS (opsional)"
                 value={gasSecret}
                 onChange={(e) => setGasSecret(e.target.value)}
-                className="sm:col-span-4 px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/15 text-xs font-mono-tabular text-[#EADBBF] placeholder:text-[#EADBBF]/40"
+                className={`${INPUT_CLASS} sm:col-span-4 text-xs font-mono-tabular`}
               />
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -917,20 +1012,20 @@ export function AdminConsole({
                 Uji &amp; Sinkronisasi GAS
               </Button3D>
               {lastGasSync && (
-                <span className="text-xs font-mono-tabular text-[#EADBBF]">
+                <span className="text-xs font-mono-tabular font-semibold text-[#233A2B]">
                   Sinkronisasi terakhir sukses: {lastGasSync}
                 </span>
               )}
             </div>
           </form>
 
-          <div className="lg:col-span-5 rounded-xl bg-[#16261B] border border-[#EADBBF]/12 p-3.5 text-xs text-[#EADBBF]/75 space-y-1.5">
-            <div className="font-bold text-[#EADBBF]">Langkah Cepat Deploy Web App GAS:</div>
+          <div className="lg:col-span-5 rounded-xl bg-[#EADBBF]/70 border border-[#233A2B]/15 p-3.5 text-xs text-[#233A2B]/85 space-y-1.5">
+            <div className="font-bold text-[#233A2B]">Langkah Cepat Deploy Web App GAS:</div>
             <ol className="list-decimal list-inside space-y-1">
-              <li>Buka Google Drive &rarr; Upload <span className="text-[#EADBBF]">.xlsx</span> lalu buka dengan Google Sheets.</li>
-              <li>Menu <span className="text-[#EADBBF]">Extensions &rarr; Apps Script</span>, tempel <span className="text-[#EADBBF]">Code.gs</span> lalu jalankan <span className="font-mono-tabular text-[#FF3B1A]">setupSpreadsheet</span>.</li>
-              <li>Klik <span className="text-[#EADBBF]">Deploy &rarr; New deployment &rarr; Web app</span> (Execute as: <em>Me</em>, Access: <em>Anyone</em>).</li>
-              <li>Tempel URL <span className="font-mono-tabular text-[#EADBBF]">/exec</span> ke form sebelah kiri untuk verifikasi sinkronisasi.</li>
+              <li>Buka Google Drive &rarr; Upload <span className="font-semibold">.xlsx</span> lalu buka dengan Google Sheets.</li>
+              <li>Menu <span className="font-semibold">Extensions &rarr; Apps Script</span>, tempel <span className="font-semibold">Code.gs</span> lalu jalankan <span className="font-mono-tabular font-bold text-[#FF3B1A]">setupSpreadsheet</span>.</li>
+              <li>Klik <span className="font-semibold">Deploy &rarr; New deployment &rarr; Web app</span> (Execute as: <em>Me</em>, Access: <em>Anyone</em>).</li>
+              <li>Tempel URL <span className="font-mono-tabular font-semibold">/exec</span> ke form sebelah kiri untuk verifikasi sinkronisasi.</li>
             </ol>
           </div>
         </div>
@@ -938,18 +1033,18 @@ export function AdminConsole({
 
       {/* Audit Log */}
       <div className="rounded-2xl glass-panel overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#EADBBF]/14 flex items-center justify-between">
-          <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+        <div className="px-5 py-4 border-b border-[#233A2B]/14 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
             Audit Log Sistem (AUDIT_LOG)
           </h2>
-          <span className="text-xs font-mono-tabular text-[#EADBBF]/65">
+          <span className="text-xs font-mono-tabular text-[#233A2B]/65">
             {snapshot.auditLog.length} entri terbaru
           </span>
         </div>
         <div className="overflow-x-auto max-h-80 overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-[#EADBBF]/14 text-[#EADBBF]/70 bg-[#16261B]">
+              <tr className="border-b border-[#233A2B]/14 text-[#233A2B]/75 bg-[#EADBBF]/75">
                 <th className="py-2.5 px-4">Waktu (WIB)</th>
                 <th className="py-2.5 px-4">User</th>
                 <th className="py-2.5 px-4">Aksi</th>
@@ -957,16 +1052,16 @@ export function AdminConsole({
                 <th className="py-2.5 px-4">Nilai Sesudah</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EADBBF]/10">
+            <tbody className="divide-y divide-[#233A2B]/10">
               {snapshot.auditLog.map((a) => (
-                <tr key={a.id}>
-                  <td className="py-2.5 px-4 font-mono-tabular text-[#EADBBF]/65 whitespace-nowrap">
+                <tr key={a.id} className="hover:bg-white/50">
+                  <td className="py-2.5 px-4 font-mono-tabular text-[#233A2B]/65 whitespace-nowrap">
                     {a.timestamp}
                   </td>
-                  <td className="py-2.5 px-4 font-semibold text-[#EADBBF]">{a.user}</td>
-                  <td className="py-2.5 px-4 font-mono-tabular text-[#FF3B1A]">{a.action}</td>
-                  <td className="py-2.5 px-4 text-[#EADBBF]/65">{a.previousValue}</td>
-                  <td className="py-2.5 px-4 text-[#EADBBF]/90">{a.newValue}</td>
+                  <td className="py-2.5 px-4 font-semibold text-[#233A2B]">{a.user}</td>
+                  <td className="py-2.5 px-4 font-mono-tabular font-semibold text-[#FF3B1A]">{a.action}</td>
+                  <td className="py-2.5 px-4 text-[#233A2B]/65">{a.previousValue}</td>
+                  <td className="py-2.5 px-4 text-[#233A2B]">{a.newValue}</td>
                 </tr>
               ))}
             </tbody>
@@ -977,23 +1072,23 @@ export function AdminConsole({
       {/* Explicit Confirmation Dialog Before Overwriting User's Google Sheet */}
       {confirmPushOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#233A2B]/55 backdrop-blur-sm px-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-push-sheet-title"
         >
-          <div className="w-full max-w-md rounded-3xl glass-sidebar p-6 shadow-2xl space-y-4">
-            <h2 id="confirm-push-sheet-title" className="text-lg font-bold text-[#EADBBF]">
+          <div className="w-full max-w-md rounded-3xl bg-[#F6EEE0] border border-[#233A2B]/20 p-6 shadow-2xl space-y-4 text-[#233A2B]">
+            <h2 id="confirm-push-sheet-title" className="text-lg font-bold text-[#233A2B]">
               Konfirmasi Perbarui Google Sheets
             </h2>
-            <p className="text-xs text-[#EADBBF]/85 leading-relaxed">
+            <p className="text-xs text-[#233A2B]/80 leading-relaxed">
               Tindakan ini akan <span className="text-[#FF3B1A] font-semibold">memperbarui &amp; menimpa isi 7 tab</span> pada Spreadsheet ID{' '}
-              <span className="font-mono-tabular text-[#EADBBF]">
+              <span className="font-mono-tabular font-semibold text-[#233A2B]">
                 {extractSpreadsheetId(sheetUrl) || '—'}
               </span>{' '}
               dengan data operasional terbaru dari BUDDY QUEUE:
             </p>
-            <ul className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-tabular text-[#EADBBF]/90 bg-[#16261B] rounded-xl p-3 border border-[#EADBBF]/15">
+            <ul className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-tabular text-[#233A2B] bg-[#EADBBF]/75 rounded-xl p-3 border border-[#233A2B]/15">
               <li>• SMT_MASTER (A–F)</li>
               <li>• DAILY_QUEUE</li>
               <li>• BUDDY_SESSIONS</li>

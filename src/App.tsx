@@ -147,16 +147,24 @@ export default function App() {
     setAuthModalOpen(true);
   }, []);
 
+  const handleAuthenticated = useCallback(
+    (user: AuthSessionUser) => {
+      setAuthUser(user);
+      showToast('success', `Berhasil masuk sebagai ${user.displayName} (${user.role}).`);
+    },
+    [showToast],
+  );
+
   const desktopOffsetClass = sidebarCollapsed ? 'md:pl-[104px]' : 'md:pl-[256px]';
 
   return (
     <div
-      className="min-h-screen bg-[#16261B] text-[#EADBBF] flex flex-col"
+      className="min-h-screen bg-[#EADBBF] text-[#233A2B] flex flex-col"
       data-state={snapshot?.settings.systemStatus ?? 'LOADING'}
     >
       {showIntro && <ShowroomIntro3D snapshot={snapshot} onComplete={handleFinishIntro} />}
 
-      {/* Desktop Floating Glassmorphism Left Sidebar */}
+      {/* Desktop Floating Glassmorphism Left Sidebar (Deep Pine contrast rail over #EADBBF base) */}
       <aside
         aria-label="Navigasi Utama"
         className={`hidden md:flex fixed left-4 top-4 bottom-4 z-30 flex-col justify-between rounded-3xl glass-sidebar p-3.5 transition-all duration-200 no-print ${
@@ -175,7 +183,7 @@ export default function App() {
                 <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
                   BUDDY QUEUE
                 </div>
-                <div className="text-[11px] text-[#EADBBF]/60 whitespace-nowrap">
+                <div className="text-[11px] text-[#EADBBF]/65 whitespace-nowrap">
                   Informa Cilegon Mall
                 </div>
               </button>
@@ -184,7 +192,7 @@ export default function App() {
               type="button"
               onClick={() => setSidebarCollapsed((v) => !v)}
               aria-label={sidebarCollapsed ? 'Lebarkan Sidebar' : 'Perkecil Sidebar'}
-              className="p-2 rounded-xl border border-[#EADBBF]/15 text-[#EADBBF]/80 hover:text-[#EADBBF] hover:border-[#FF3B1A]/60 cursor-pointer shrink-0 mx-auto md:mx-0"
+              className="p-2 rounded-xl border border-[#EADBBF]/20 text-[#EADBBF]/85 hover:text-[#EADBBF] hover:border-[#FF3B1A]/70 cursor-pointer shrink-0 mx-auto md:mx-0"
             >
               {sidebarCollapsed ? (
                 <ChevronRight className="w-4 h-4" />
@@ -208,7 +216,7 @@ export default function App() {
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-semibold transition-colors duration-75 cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#FF3B1A] text-white shadow-[0_8px_18px_-6px_rgba(255,59,26,0.55)]'
-                      : 'text-[#EADBBF]/80 hover:bg-[#EADBBF]/10 hover:text-[#EADBBF]'
+                      : 'text-[#EADBBF]/85 hover:bg-[#EADBBF]/12 hover:text-[#EADBBF]'
                   } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -220,12 +228,12 @@ export default function App() {
         </div>
 
         {/* Bottom Operator Auth Trigger */}
-        <div className="pt-3 border-t border-[#EADBBF]/15">
+        <div className="pt-3 border-t border-[#EADBBF]/18">
           <button
             type="button"
-            onClick={() => openLoginFor('SMT')}
+            onClick={() => openLoginFor(activeView === 'admin' ? 'ADMIN' : 'SMT')}
             title="Masuk Operator"
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-[#16261B]/85 border border-[#EADBBF]/20 hover:border-[#FF3B1A]/70 text-xs font-bold text-[#EADBBF] transition-colors cursor-pointer whitespace-nowrap ${
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-[#16261B]/80 border border-[#EADBBF]/22 hover:border-[#FF3B1A]/75 text-xs font-bold text-[#EADBBF] transition-colors cursor-pointer whitespace-nowrap ${
               sidebarCollapsed ? 'justify-center px-0' : ''
             }`}
           >
@@ -259,7 +267,7 @@ export default function App() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => openLoginFor('SMT')}
+              onClick={() => openLoginFor(activeView === 'admin' ? 'ADMIN' : 'SMT')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FF3B1A] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
             >
               {authUser.role === 'DISPLAY' ? (
@@ -298,7 +306,7 @@ export default function App() {
                 className={`px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
                   activeView === item.id
                     ? 'bg-[#FF3B1A] text-white'
-                    : 'bg-[#16261B] text-[#EADBBF]/80'
+                    : 'bg-[#16261B] text-[#EADBBF]/85'
                 }`}
               >
                 {item.label}
@@ -311,7 +319,7 @@ export default function App() {
       {/* Persistent Sync Reconnect Notice (only shown after 2 consecutive failures) */}
       {syncError && (
         <div
-          className={`bg-[#2E1610] border-b border-[#FF3B1A]/50 px-4 py-2 text-xs text-[#EADBBF] flex flex-wrap items-center justify-center gap-3 ${desktopOffsetClass}`}
+          className={`bg-[#FFE4DE] border-b border-[#FF3B1A]/45 px-4 py-2 text-xs text-[#7A1806] font-medium flex flex-wrap items-center justify-center gap-3 ${desktopOffsetClass}`}
           role="alert"
         >
           <span>Menghubungkan ulang sinkronisasi server: {syncError}</span>
@@ -330,12 +338,12 @@ export default function App() {
       <main className={`flex-1 transition-all duration-200 ${desktopOffsetClass}`}>
         {!snapshot ? (
           <div className="min-h-[60vh] flex items-center justify-center px-6">
-            <div className="text-center space-y-2">
-              <div className="text-sm font-semibold text-[#FF3B1A]">
+            <div className="text-center space-y-2 rounded-3xl glass-panel px-8 py-7">
+              <div className="text-sm font-bold text-[#FF3B1A]">
                 Memuat Data Antrian Informa Cilegon...
               </div>
-              <div className="text-xs text-[#EADBBF]/70">
-                Menyinkronkan posisi rotasi L1-A · L1-B · L2-A
+              <div className="text-xs text-[#233A2B]/75">
+                Menyinkronkan data Google Sheets &amp; posisi rotasi L1-A · L1-B · L2-A
               </div>
             </div>
           </div>
@@ -362,6 +370,7 @@ export default function App() {
             authUser={authUser}
             onSnapshotUpdate={handleSnapshotIncoming}
             onRequireLogin={() => openLoginFor('ADMIN')}
+            onAuthenticated={handleAuthenticated}
             onNotify={showToast}
           />
         )}
@@ -376,8 +385,8 @@ export default function App() {
             exit={{ opacity: 0, y: -12 }}
             className={`fixed bottom-6 right-6 z-50 max-w-sm rounded-2xl border px-4 py-3 text-sm font-medium shadow-2xl ${
               toast.type === 'success'
-                ? 'bg-[#233A2B] border-[#EADBBF]/40 text-[#EADBBF]'
-                : 'bg-[#3B1711] border-[#FF3B1A]/70 text-[#EADBBF]'
+                ? 'bg-[#233A2B] border-[#EADBBF]/35 text-[#EADBBF]'
+                : 'bg-[#FFE4DE] border-[#FF3B1A]/70 text-[#7A1806]'
             }`}
             role="status"
           >
@@ -393,10 +402,7 @@ export default function App() {
         currentUser={authUser}
         defaultTab={authModalDefaultTab}
         onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(user) => {
-          setAuthUser(user);
-          showToast('success', `Berhasil masuk sebagai ${user.displayName} (${user.role}).`);
-        }}
+        onAuthenticated={handleAuthenticated}
       />
     </div>
   );

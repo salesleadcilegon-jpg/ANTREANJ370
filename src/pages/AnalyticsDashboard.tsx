@@ -24,7 +24,14 @@ interface AnalyticsDashboardProps {
   snapshot: PublicQueueSnapshot;
 }
 
-const CHART_COLORS = ['#FF3B1A', '#EADBBF', '#C9B38C', '#B8341E', '#3A5E46', '#F2E8D5'];
+const CHART_COLORS = ['#233A2B', '#FF3B1A', '#8F7A54', '#C8230B', '#4B6B56', '#B9A787'];
+const TOOLTIP_STYLE = {
+  backgroundColor: '#233A2B',
+  borderColor: '#FF3B1A',
+  color: '#EADBBF',
+  borderRadius: '12px',
+  fontSize: '12px',
+};
 
 export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
   const availableDates = useMemo(() => {
@@ -197,7 +204,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
     const successCount = filteredSessions.filter((s) => s.transactionStatus === 'SUCCESS').length;
     const noTxCount = filteredSessions.filter((s) => s.transactionStatus === 'NO_TRANSACTION').length;
     return [
-      { name: 'Berhasil Transaksi', value: successCount, color: '#EADBBF' },
+      { name: 'Berhasil Transaksi', value: successCount, color: '#233A2B' },
       { name: 'Gagal Transaksi', value: noTxCount, color: '#FF3B1A' },
     ];
   }, [filteredSessions]);
@@ -261,13 +268,13 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
       {/* Header + Export / Print */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#EADBBF]/15">
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#233A2B]/15">
         <div>
-          <p className="text-xs font-semibold text-[#FF3B1A] uppercase tracking-wider">
+          <p className="text-xs font-bold text-[#FF3B1A] uppercase tracking-wider">
             Dashboard Publik · Data Aktual Operasional
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#EADBBF] tracking-tight">
-            Performa Harian, CR Transaksi & Weekly Insight
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#233A2B] tracking-tight">
+            Performa Harian, CR Transaksi &amp; Weekly Insight
           </h1>
         </div>
 
@@ -284,14 +291,14 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
       {/* Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 no-print">
         <div>
-          <label htmlFor="filter-date" className="block text-xs text-[#EADBBF]/65 mb-1">
+          <label htmlFor="filter-date" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
             Tanggal Operasional
           </label>
           <select
             id="filter-date"
             value={dateFilter}
             onChange={(e) => setDateFilter(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl bg-[#233A2B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+            className="w-full px-3 py-2 rounded-xl bg-[#FAF4E9] border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
           >
             <option value="ALL">Semua Tanggal</option>
             {availableDates.map((d) => (
@@ -303,14 +310,14 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         </div>
 
         <div>
-          <label htmlFor="filter-smt" className="block text-xs text-[#EADBBF]/65 mb-1">
+          <label htmlFor="filter-smt" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
             Filter SMT
           </label>
           <select
             id="filter-smt"
             value={smtFilter}
             onChange={(e) => setSmtFilter(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl bg-[#233A2B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+            className="w-full px-3 py-2 rounded-xl bg-[#FAF4E9] border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
           >
             <option value="ALL">Semua SMT</option>
             {snapshot.smtMaster.map((s) => (
@@ -322,14 +329,14 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         </div>
 
         <div>
-          <label htmlFor="filter-entrance" className="block text-xs text-[#EADBBF]/65 mb-1">
+          <label htmlFor="filter-entrance" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
             Entrance
           </label>
           <select
             id="filter-entrance"
             value={entranceFilter}
             onChange={(e) => setEntranceFilter(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl bg-[#233A2B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+            className="w-full px-3 py-2 rounded-xl bg-[#FAF4E9] border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
           >
             <option value="ALL">Semua Entrance</option>
             <option value="Gate Entrance 1, Floor 1">Gate Entrance 1, Floor 1</option>
@@ -338,14 +345,14 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         </div>
 
         <div>
-          <label htmlFor="filter-status" className="block text-xs text-[#EADBBF]/65 mb-1">
+          <label htmlFor="filter-status" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
             Status Transaksi
           </label>
           <select
             id="filter-status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl bg-[#233A2B] border border-[#EADBBF]/15 text-sm text-[#EADBBF]"
+            className="w-full px-3 py-2 rounded-xl bg-[#FAF4E9] border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
           >
             <option value="ALL">Semua Status</option>
             <option value="SUCCESS">Berhasil Transaksi</option>
@@ -358,102 +365,102 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
       {/* 8 KPI Cards including CR Transaksi */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-2xl glass-panel p-4">
-          <div className="text-xs text-[#EADBBF]/65">Total Buddy</div>
-          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
+          <div className="text-xs font-medium text-[#233A2B]/65">Total Buddy</div>
+          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#233A2B]">
             {kpis.totalBuddy}
           </div>
-          <div className="text-[11px] text-[#EADBBF]/55 mt-0.5">
+          <div className="text-[11px] text-[#233A2B]/60 mt-0.5">
             {kpis.completedBuddy} sesi selesai · {kpis.totalSmt} SMT aktif
           </div>
         </div>
 
         <div className="rounded-2xl glass-panel p-4">
-          <div className="text-xs text-[#EADBBF]/65">Berhasil Transaksi</div>
-          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
+          <div className="text-xs font-medium text-[#233A2B]/65">Berhasil Transaksi</div>
+          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#233A2B]">
             {kpis.successfulTransactions}
           </div>
-          <div className="text-[11px] text-[#EADBBF]/55 mt-0.5">Closing dengan nota</div>
+          <div className="text-[11px] text-[#233A2B]/60 mt-0.5">Closing dengan nota</div>
         </div>
 
         <div className="rounded-2xl glass-panel p-4">
-          <div className="text-xs text-[#EADBBF]/65">Gagal Transaksi</div>
+          <div className="text-xs font-medium text-[#233A2B]/65">Gagal Transaksi</div>
           <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#FF3B1A]">
             {kpis.noTransactions}
           </div>
-          <div className="text-[11px] text-[#EADBBF]/55 mt-0.5">Tanpa transaksi / belum deal</div>
+          <div className="text-[11px] text-[#233A2B]/60 mt-0.5">Tanpa transaksi / belum deal</div>
         </div>
 
-        <div className="rounded-2xl glass-panel p-4 border-[#FF3B1A]/40">
-          <div className="flex items-center justify-between text-xs text-[#EADBBF]/75">
+        <div className="rounded-2xl bg-[#233A2B] border border-[#233A2B] p-4 shadow-md text-[#EADBBF]">
+          <div className="flex items-center justify-between text-xs text-[#EADBBF]/85">
             <span>CR Transaksi</span>
             <TrendingUp className="w-3.5 h-3.5 text-[#FF3B1A]" />
           </div>
           <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#FF3B1A]">
             {kpis.crPercent}%
           </div>
-          <div className="text-[11px] text-[#EADBBF]/60 mt-0.5">
+          <div className="text-[11px] text-[#EADBBF]/70 mt-0.5">
             {kpis.successfulTransactions} berhasil / {kpis.completedBuddy} selesai
           </div>
         </div>
 
         <div className="rounded-2xl glass-panel p-4">
-          <div className="text-xs text-[#EADBBF]/65">Total Nilai Penjualan</div>
-          <div className="mt-1 text-xl font-mono-tabular font-bold text-[#EADBBF]">
+          <div className="text-xs font-medium text-[#233A2B]/65">Total Nilai Penjualan</div>
+          <div className="mt-1 text-xl font-mono-tabular font-bold text-[#233A2B]">
             {formatIdr(kpis.totalSales)}
           </div>
         </div>
 
         <div className="rounded-2xl glass-panel p-4">
-          <div className="text-xs text-[#EADBBF]/65">Rata-rata Durasi Buddy</div>
-          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
+          <div className="text-xs font-medium text-[#233A2B]/65">Rata-rata Durasi Buddy</div>
+          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#233A2B]">
             {formatDurationSeconds(kpis.avgDurationSec)}
           </div>
         </div>
 
         <div className="rounded-2xl glass-panel p-4 lg:col-span-2">
-          <div className="text-xs text-[#EADBBF]/65">Top Sales Performer</div>
-          <div className="mt-1 text-base font-bold text-[#EADBBF] truncate">{kpis.topPerformer}</div>
+          <div className="text-xs font-medium text-[#233A2B]/65">Top Sales Performer</div>
+          <div className="mt-1 text-base font-bold text-[#233A2B] truncate">{kpis.topPerformer}</div>
         </div>
       </div>
 
       {/* WEEKLY CASUAL INSIGHTS SECTION */}
       <section className="rounded-3xl glass-panel p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#EADBBF]/15">
+        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#233A2B]/14">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF3B1A]">
               <Sparkles className="w-4 h-4" />
               Weekly Insight Karakteristik SMT ({weeklyInsights.windowStartDate} s/d{' '}
               {weeklyInsights.windowEndDate})
             </div>
-            <h2 className="text-xl font-bold text-[#EADBBF] mt-1">
+            <h2 className="text-xl font-bold text-[#233A2B] mt-1">
               Rangkuman Santai Tim Minggu Ini
             </h2>
-            <p className="text-sm text-[#EADBBF]/85 mt-1.5 leading-relaxed max-w-4xl">
+            <p className="text-sm text-[#233A2B]/80 mt-1.5 leading-relaxed max-w-4xl">
               {weeklyInsights.headlineSummary}
             </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-            <div className="rounded-xl bg-[#16261B] border border-[#EADBBF]/12 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#EADBBF]/60">Buddy 7 Hari</div>
-              <div className="font-mono-tabular font-bold text-base text-[#EADBBF]">
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2 text-center">
+              <div className="text-[11px] text-[#233A2B]/60">Buddy 7 Hari</div>
+              <div className="font-mono-tabular font-bold text-base text-[#233A2B]">
                 {weeklyInsights.totalBuddy}
               </div>
             </div>
-            <div className="rounded-xl bg-[#16261B] border border-[#EADBBF]/12 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#EADBBF]/60">Berhasil</div>
-              <div className="font-mono-tabular font-bold text-base text-[#EADBBF]">
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2 text-center">
+              <div className="text-[11px] text-[#233A2B]/60">Berhasil</div>
+              <div className="font-mono-tabular font-bold text-base text-[#233A2B]">
                 {weeklyInsights.successCount}
               </div>
             </div>
-            <div className="rounded-xl bg-[#16261B] border border-[#EADBBF]/12 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#EADBBF]/60">Gagal</div>
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2 text-center">
+              <div className="text-[11px] text-[#233A2B]/60">Gagal</div>
               <div className="font-mono-tabular font-bold text-base text-[#FF3B1A]">
                 {weeklyInsights.failCount}
               </div>
             </div>
-            <div className="rounded-xl bg-[#16261B] border border-[#FF3B1A]/35 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#EADBBF]/60">CR Mingguan</div>
+            <div className="rounded-xl bg-[#233A2B] border border-[#233A2B] px-3 py-2 text-center">
+              <div className="text-[11px] text-[#EADBBF]/75">CR Mingguan</div>
               <div className="font-mono-tabular font-bold text-base text-[#FF3B1A]">
                 {weeklyInsights.overallCrPercent}%
               </div>
@@ -467,7 +474,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
             return (
               <div
                 key={item.employeeId}
-                className="rounded-2xl bg-[#16261B]/90 border border-[#EADBBF]/15 p-4 flex flex-col justify-between gap-3"
+                className="rounded-2xl bg-white/80 border border-[#233A2B]/14 p-4 flex flex-col justify-between gap-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -479,40 +486,40 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                       highlight={item.crPercent >= 60}
                     />
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#EADBBF] truncate">
+                      <div className="text-sm font-bold text-[#233A2B] truncate">
                         {item.smtName}
                       </div>
-                      <div className="text-xs font-semibold text-[#FF3B1A]">
+                      <div className="text-xs font-bold text-[#FF3B1A]">
                         {item.archetype}
                       </div>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="text-xs text-[#EADBBF]/60">CR Mingguan</div>
-                    <div className="text-lg font-mono-tabular font-bold text-[#EADBBF]">
+                    <div className="text-xs text-[#233A2B]/60">CR Mingguan</div>
+                    <div className="text-lg font-mono-tabular font-bold text-[#233A2B]">
                       {item.crPercent}%
                     </div>
                   </div>
                 </div>
 
-                <p className="text-xs sm:text-sm text-[#EADBBF]/85 leading-relaxed">
+                <p className="text-xs sm:text-sm text-[#233A2B]/85 leading-relaxed">
                   {item.casualInsight}
                 </p>
 
-                <div className="grid grid-cols-4 gap-2 pt-2.5 border-t border-[#EADBBF]/10 text-[11px] font-mono-tabular">
+                <div className="grid grid-cols-4 gap-2 pt-2.5 border-t border-[#233A2B]/10 text-[11px] font-mono-tabular">
                   <div>
-                    <span className="text-[#EADBBF]/55 block">Aktif Buddy</span>
-                    <span className="font-bold text-[#EADBBF]">{item.totalBuddy}x</span>
+                    <span className="text-[#233A2B]/55 block">Aktif Buddy</span>
+                    <span className="font-bold text-[#233A2B]">{item.totalBuddy}x</span>
                   </div>
                   <div>
-                    <span className="text-[#EADBBF]/55 block">Berhasil / Gagal</span>
-                    <span className="font-bold text-[#EADBBF]">{item.successCount}</span>
-                    <span className="text-[#EADBBF]/50"> / </span>
+                    <span className="text-[#233A2B]/55 block">Berhasil / Gagal</span>
+                    <span className="font-bold text-[#233A2B]">{item.successCount}</span>
+                    <span className="text-[#233A2B]/45"> / </span>
                     <span className="font-bold text-[#FF3B1A]">{item.failCount}</span>
                   </div>
                   <div className="col-span-2 text-right">
-                    <span className="text-[#EADBBF]/55 block">Value Transaksi</span>
-                    <span className="font-bold text-[#EADBBF]">{formatIdr(item.totalSales)}</span>
+                    <span className="text-[#233A2B]/55 block">Value Transaksi</span>
+                    <span className="font-bold text-[#233A2B]">{formatIdr(item.totalSales)}</span>
                   </div>
                 </div>
               </div>
@@ -525,22 +532,16 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 1. Transaction Value per SMT */}
         <div className="rounded-2xl glass-panel p-5">
-          <h2 className="text-sm font-bold text-[#EADBBF] mb-4">
+          <h2 className="text-sm font-bold text-[#233A2B] mb-4">
             1. Nilai Transaksi per SMT (Juta Rp)
           </h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={smtChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(234,219,191,0.12)" />
-                <XAxis dataKey="name" stroke="#EADBBF" fontSize={12} />
-                <YAxis stroke="#EADBBF" fontSize={12} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#16261B',
-                    borderColor: 'rgba(234,219,191,0.25)',
-                    color: '#EADBBF',
-                  }}
-                />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(35,58,43,0.14)" />
+                <XAxis dataKey="name" stroke="#233A2B" fontSize={12} />
+                <YAxis stroke="#233A2B" fontSize={12} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Bar
                   dataKey="salesMillion"
                   name="Penjualan (Juta Rp)"
@@ -555,26 +556,20 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
         {/* 2. CR Transaksi per SMT (%) */}
         <div className="rounded-2xl glass-panel p-5">
-          <h2 className="text-sm font-bold text-[#EADBBF] mb-4">
+          <h2 className="text-sm font-bold text-[#233A2B] mb-4">
             2. Conversion Rate (CR %) per SMT
           </h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={smtChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(234,219,191,0.12)" />
-                <XAxis dataKey="name" stroke="#EADBBF" fontSize={12} />
-                <YAxis stroke="#EADBBF" fontSize={12} domain={[0, 100]} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#16261B',
-                    borderColor: 'rgba(234,219,191,0.25)',
-                    color: '#EADBBF',
-                  }}
-                />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(35,58,43,0.14)" />
+                <XAxis dataKey="name" stroke="#233A2B" fontSize={12} />
+                <YAxis stroke="#233A2B" fontSize={12} domain={[0, 100]} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Bar
                   dataKey="crPercent"
                   name="CR Transaksi (%)"
-                  fill="#EADBBF"
+                  fill="#233A2B"
                   radius={[6, 6, 0, 0]}
                   isAnimationActive={false}
                 />
@@ -585,28 +580,28 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
         {/* 3. Sales Performance & CR Ranking */}
         <div className="rounded-2xl glass-panel p-5">
-          <h2 className="text-sm font-bold text-[#EADBBF] mb-4">
-            3. Peringkat Performa, CR & Value Penjualan
+          <h2 className="text-sm font-bold text-[#233A2B] mb-4">
+            3. Peringkat Performa, CR &amp; Value Penjualan
           </h2>
           <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
             {smtChartData.map((row, idx) => (
               <div
                 key={row.employeeId}
-                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#16261B] border border-[#EADBBF]/12"
+                className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/80 border border-[#233A2B]/14"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="font-mono-tabular text-xs font-bold text-[#FF3B1A] w-6 shrink-0">
                     #{idx + 1}
                   </span>
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#EADBBF] truncate">{row.name}</div>
-                    <div className="text-[11px] font-mono-tabular text-[#EADBBF]/65">
+                    <div className="text-sm font-bold text-[#233A2B] truncate">{row.name}</div>
+                    <div className="text-[11px] font-mono-tabular text-[#233A2B]/65">
                       {row.sessions} buddy · {row.success} berhasil · {row.fail} gagal · CR{' '}
                       <span className="text-[#FF3B1A] font-bold">{row.crPercent}%</span>
                     </div>
                   </div>
                 </div>
-                <span className="font-mono-tabular text-sm font-bold text-[#EADBBF] shrink-0">
+                <span className="font-mono-tabular text-sm font-bold text-[#233A2B] shrink-0">
                   {formatIdr(row.totalSales)}
                 </span>
               </div>
@@ -616,7 +611,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
         {/* 4. Successful vs No-Transaction Ratio */}
         <div className="rounded-2xl glass-panel p-5">
-          <h2 className="text-sm font-bold text-[#EADBBF] mb-4">
+          <h2 className="text-sm font-bold text-[#233A2B] mb-4">
             4. Rasio Berhasil vs Gagal Transaksi
           </h2>
           <div className="h-64">
@@ -640,13 +635,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                     />
                   ))}
                 </Pie>
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#16261B',
-                    borderColor: 'rgba(234,219,191,0.25)',
-                    color: '#EADBBF',
-                  }}
-                />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
               </PieChart>
             </ResponsiveContainer>
           </div>
@@ -654,29 +643,23 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
         {/* 5. Hourly Transaction Performance */}
         <div className="rounded-2xl glass-panel p-5">
-          <h2 className="text-sm font-bold text-[#EADBBF] mb-4">
+          <h2 className="text-sm font-bold text-[#233A2B] mb-4">
             5. Performa Transaksi per Jam (WIB)
           </h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={hourlyData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(234,219,191,0.12)" />
-                <XAxis dataKey="hour" stroke="#EADBBF" fontSize={12} />
-                <YAxis stroke="#EADBBF" fontSize={12} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#16261B',
-                    borderColor: 'rgba(234,219,191,0.25)',
-                    color: '#EADBBF',
-                  }}
-                />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(35,58,43,0.14)" />
+                <XAxis dataKey="hour" stroke="#233A2B" fontSize={12} />
+                <YAxis stroke="#233A2B" fontSize={12} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Area
                   type="monotone"
                   dataKey="salesMillion"
                   name="Penjualan (Juta Rp)"
                   stroke="#FF3B1A"
                   fill="#FF3B1A"
-                  fillOpacity={0.24}
+                  fillOpacity={0.2}
                   isAnimationActive={false}
                 />
               </AreaChart>
@@ -686,26 +669,20 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
         {/* 6. Buddy Duration Analysis */}
         <div className="rounded-2xl glass-panel p-5">
-          <h2 className="text-sm font-bold text-[#EADBBF] mb-4">
+          <h2 className="text-sm font-bold text-[#233A2B] mb-4">
             6. Rata-Rata Durasi Layanan per SMT (Menit)
           </h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={smtChartData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(234,219,191,0.12)" />
-                <XAxis dataKey="name" stroke="#EADBBF" fontSize={12} />
-                <YAxis stroke="#EADBBF" fontSize={12} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#16261B',
-                    borderColor: 'rgba(234,219,191,0.25)',
-                    color: '#EADBBF',
-                  }}
-                />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(35,58,43,0.14)" />
+                <XAxis dataKey="name" stroke="#233A2B" fontSize={12} />
+                <YAxis stroke="#233A2B" fontSize={12} />
+                <Tooltip contentStyle={TOOLTIP_STYLE} />
                 <Bar
                   dataKey="avgDurationMin"
                   name="Rata-rata (Menit)"
-                  fill="#C9B38C"
+                  fill="#8F7A54"
                   radius={[6, 6, 0, 0]}
                   isAnimationActive={false}
                 />
@@ -717,11 +694,11 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
       {/* Detailed Transactions & Session History Table */}
       <div className="rounded-2xl glass-panel overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#EADBBF]/14 flex items-center justify-between">
-          <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
-            Riwayat Sesi & Transaksi ({filteredSessions.length})
+        <div className="px-5 py-4 border-b border-[#233A2B]/14 flex items-center justify-between">
+          <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
+            Riwayat Sesi &amp; Transaksi ({filteredSessions.length})
           </h2>
-          <span className="text-xs font-mono-tabular text-[#EADBBF]/70">
+          <span className="text-xs font-mono-tabular font-semibold text-[#233A2B]/75">
             Total Penjualan Terfilter: {formatIdr(kpis.totalSales)}
           </span>
         </div>
@@ -729,7 +706,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
-              <tr className="border-b border-[#EADBBF]/14 text-[#EADBBF]/70 bg-[#16261B]">
+              <tr className="border-b border-[#233A2B]/14 text-[#233A2B]/75 bg-[#EADBBF]/75">
                 <th className="py-3 px-4 font-semibold">Tanggal</th>
                 <th className="py-3 px-4 font-semibold">SMT</th>
                 <th className="py-3 px-4 font-semibold">Slot / Entrance</th>
@@ -738,42 +715,42 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                 <th className="py-3 px-4 font-semibold text-right">Nilai Transaksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#EADBBF]/10">
+            <tbody className="divide-y divide-[#233A2B]/10">
               {filteredSessions.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-8 text-center text-[#EADBBF]/65">
+                  <td colSpan={6} className="py-8 text-center text-[#233A2B]/65">
                     Belum ada sesi buddy tercatat untuk filter ini.
                   </td>
                 </tr>
               ) : (
                 filteredSessions.map((s) => (
-                  <tr key={s.sessionId} className="hover:bg-white/[0.03]">
-                    <td className="py-3 px-4 font-mono-tabular text-[#EADBBF]/80">
+                  <tr key={s.sessionId} className="hover:bg-white/60">
+                    <td className="py-3 px-4 font-mono-tabular text-[#233A2B]/80">
                       {s.date} · {s.startTime.slice(11, 16)}
                     </td>
-                    <td className="py-3 px-4 font-semibold text-[#EADBBF]">
+                    <td className="py-3 px-4 font-semibold text-[#233A2B]">
                       {s.smtName}{' '}
-                      <span className="text-xs font-mono-tabular text-[#EADBBF]/60">
+                      <span className="text-xs font-mono-tabular text-[#233A2B]/60">
                         ({s.employeeId})
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-[#EADBBF]/80">
-                      <span className="font-mono-tabular text-[#FF3B1A] font-semibold">
+                    <td className="py-3 px-4 text-[#233A2B]/80">
+                      <span className="font-mono-tabular text-[#FF3B1A] font-bold">
                         {s.standbySlot}
                       </span>{' '}
                       · {s.entrance}
                     </td>
-                    <td className="py-3 px-4 font-mono-tabular text-[#EADBBF]/80">
+                    <td className="py-3 px-4 font-mono-tabular text-[#233A2B]/80">
                       {formatDurationSeconds(s.durationSeconds)}
                     </td>
                     <td className="py-3 px-4">
                       <span
                         className={
                           s.transactionStatus === 'SUCCESS'
-                            ? 'text-[#EADBBF] font-bold'
+                            ? 'text-[#233A2B] font-bold'
                             : s.sessionStatus === 'ACTIVE'
-                              ? 'text-[#EADBBF]/85 font-semibold'
-                              : 'text-[#FF3B1A] font-semibold'
+                              ? 'text-[#233A2B]/85 font-semibold'
+                              : 'text-[#FF3B1A] font-bold'
                         }
                       >
                         {s.transactionStatus === 'SUCCESS'
@@ -785,7 +762,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                               : 'Gagal Transaksi'}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono-tabular font-bold text-[#EADBBF]">
+                    <td className="py-3 px-4 text-right font-mono-tabular font-bold text-[#233A2B]">
                       {s.transactionValue > 0 ? formatIdr(s.transactionValue) : '—'}
                     </td>
                   </tr>
@@ -799,15 +776,15 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
       {/* Daily Reports Archive */}
       {snapshot.dailyReports.length > 0 && (
         <div className="rounded-2xl glass-panel overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#EADBBF]/14">
-            <h2 className="text-sm font-bold text-[#EADBBF] uppercase tracking-wide">
+          <div className="px-5 py-4 border-b border-[#233A2B]/14">
+            <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">
               Arsip Laporan Closing Harian (DAILY_REPORT)
             </h2>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs sm:text-sm">
               <thead>
-                <tr className="border-b border-[#EADBBF]/14 text-[#EADBBF]/70 bg-[#16261B]">
+                <tr className="border-b border-[#233A2B]/14 text-[#233A2B]/75 bg-[#EADBBF]/75">
                   <th className="py-3 px-4 font-semibold">Tanggal</th>
                   <th className="py-3 px-4 font-semibold">Total Buddy</th>
                   <th className="py-3 px-4 font-semibold">Berhasil</th>
@@ -817,33 +794,33 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                   <th className="py-3 px-4 font-semibold text-right">Total Penjualan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EADBBF]/10">
+              <tbody className="divide-y divide-[#233A2B]/10">
                 {snapshot.dailyReports.map((r) => {
                   const rowCr = calculateCrPercent(
                     r.successfulTransactions,
                     r.successfulTransactions + r.noTransactions,
                   );
                   return (
-                    <tr key={r.date}>
-                      <td className="py-3 px-4 font-mono-tabular text-[#EADBBF] font-semibold">
+                    <tr key={r.date} className="hover:bg-white/60">
+                      <td className="py-3 px-4 font-mono-tabular text-[#233A2B] font-semibold">
                         {r.date}
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular text-[#EADBBF]/80">
+                      <td className="py-3 px-4 font-mono-tabular text-[#233A2B]/80">
                         {r.totalBuddy}
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular font-bold text-[#EADBBF]">
+                      <td className="py-3 px-4 font-mono-tabular font-bold text-[#233A2B]">
                         {r.successfulTransactions}
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular text-[#FF3B1A]">
+                      <td className="py-3 px-4 font-mono-tabular font-bold text-[#FF3B1A]">
                         {r.noTransactions}
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular font-bold text-[#EADBBF]">
+                      <td className="py-3 px-4 font-mono-tabular font-bold text-[#233A2B]">
                         {rowCr}%
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular text-xs text-[#EADBBF]/75">
+                      <td className="py-3 px-4 font-mono-tabular text-xs text-[#233A2B]/75">
                         {r.reportStatus}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-tabular font-bold text-[#EADBBF]">
+                      <td className="py-3 px-4 text-right font-mono-tabular font-bold text-[#233A2B]">
                         {formatIdr(r.totalSales)}
                       </td>
                     </tr>

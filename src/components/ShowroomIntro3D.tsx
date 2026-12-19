@@ -166,8 +166,8 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x16261b);
-    scene.fog = new THREE.FogExp2(0x16261b, 0.04);
+    scene.background = new THREE.Color(0xeadbbf);
+    scene.fog = new THREE.FogExp2(0xeadbbf, 0.032);
 
     const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 80);
     camera.position.set(0, 1.4, 11.5);
@@ -188,9 +188,9 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
     scene.add(ringGroup);
 
     const ringSpecs = [
-      { radius: 4.1, tube: 0.025, color: 0xeadbbf, opacity: 0.34, rx: Math.PI / 2.25, ry: 0.18 },
-      { radius: 5.3, tube: 0.022, color: 0xff3b1a, opacity: 0.55, rx: Math.PI / 2.05, ry: -0.22 },
-      { radius: 6.4, tube: 0.018, color: 0xeadbbf, opacity: 0.18, rx: Math.PI / 1.85, ry: 0.1 },
+      { radius: 4.1, tube: 0.025, color: 0x233a2b, opacity: 0.28, rx: Math.PI / 2.25, ry: 0.18 },
+      { radius: 5.3, tube: 0.024, color: 0xff3b1a, opacity: 0.62, rx: Math.PI / 2.05, ry: -0.22 },
+      { radius: 6.4, tube: 0.018, color: 0x233a2b, opacity: 0.16, rx: Math.PI / 1.85, ry: 0.1 },
     ];
 
     for (const spec of ringSpecs) {
@@ -208,17 +208,17 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
     }
 
     // Subtle floating nodes around orbital rings
-    const nodeGeo = new THREE.SphereGeometry(0.085, 12, 12);
-    const creamNodeMat = new THREE.MeshBasicMaterial({ color: 0xeadbbf });
+    const nodeGeo = new THREE.SphereGeometry(0.09, 12, 12);
+    const creamNodeMat = new THREE.MeshBasicMaterial({ color: 0x233a2b });
     const vermilionNodeMat = new THREE.MeshBasicMaterial({ color: 0xff3b1a });
     disposables.push(nodeGeo, creamNodeMat, vermilionNodeMat);
 
     const particleCount = 120;
     const positions = new Float32Array(particleCount * 3);
     const colors = new Float32Array(particleCount * 3);
-    const cream = new THREE.Color(0xeadbbf);
+    const pine = new THREE.Color(0x233a2b);
     const vermilion = new THREE.Color(0xff3b1a);
-    const pineLight = new THREE.Color(0x3a5f46);
+    const sand = new THREE.Color(0xb69e74);
 
     for (let i = 0; i < particleCount; i++) {
       const angle = (i / particleCount) * Math.PI * 2 * 3;
@@ -227,7 +227,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
       positions[i * 3 + 1] = ((i % 11) - 5) * 0.55;
       positions[i * 3 + 2] = Math.sin(angle) * dist * 0.7;
 
-      const c = i % 5 === 0 ? vermilion : i % 3 === 0 ? cream : pineLight;
+      const c = i % 5 === 0 ? vermilion : i % 3 === 0 ? pine : sand;
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -319,28 +319,28 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
   return (
     <div
       data-testid="showroom-intro-3d"
-      className="fixed inset-0 z-50 bg-[#16261B] overflow-hidden select-none flex flex-col justify-between"
+      className="fixed inset-0 z-50 bg-[#EADBBF] overflow-hidden select-none flex flex-col justify-between"
     >
-      {/* Atmospheric 3-Color Background Gradient */}
+      {/* Atmospheric Warm Cream Backdrop */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 teaser-backdrop"
       />
 
       {/* Three.js Orbital Rings & Particles */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full opacity-90" />
+      <div ref={mountRef} className="absolute inset-0 w-full h-full opacity-95" />
 
       {/* Top Bar */}
       <div className="relative z-20 flex items-center justify-between px-5 sm:px-8 py-5">
         <div className="flex items-center gap-3">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#FF3B1A] shadow-[0_0_12px_#FF3B1A]" />
-          <div className="text-xs font-mono-tabular tracking-[0.2em] text-[#EADBBF] uppercase">
+          <div className="w-2.5 h-2.5 rounded-full bg-[#FF3B1A] shadow-[0_0_12px_rgba(255,59,26,0.55)]" />
+          <div className="text-xs font-mono-tabular font-bold tracking-[0.2em] text-[#233A2B] uppercase">
             Informa Cilegon Center Mall · Recap Teaser 12s
           </div>
         </div>
 
         <Button3D
-          variant="amber"
+          variant="navy"
           size="sm"
           onClick={() => {
             if (!completedRef.current) {
@@ -395,10 +395,10 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
           {cards.map((card, idx) => {
             const Icon = card.icon;
             const angle = orbitAngle + (idx / cards.length) * Math.PI * 2;
-            const rxPct = 36;
-            const ryPct = 32;
-            const xPct = Math.max(12, Math.min(88, 50 + Math.cos(angle) * rxPct));
-            const yPct = Math.max(15, Math.min(85, 50 + Math.sin(angle) * ryPct));
+            const rxPct = 34;
+            const ryPct = 31;
+            const xPct = Math.max(15, Math.min(85, 50 + Math.cos(angle) * rxPct));
+            const yPct = Math.max(16, Math.min(84, 50 + Math.sin(angle) * ryPct));
             // Depth factor: front when sin(angle) is near +1
             const depth = (Math.sin(angle) + 1) / 2;
             const scale = 0.84 + depth * 0.18;
@@ -418,23 +418,31 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
                 }}
               >
                 <div
-                  className={`rounded-2xl p-3.5 backdrop-blur-md shadow-2xl border ${
+                  className={`rounded-2xl p-3.5 backdrop-blur-md shadow-xl border ${
                     isSpotlight
-                      ? 'bg-[#233A2B]/96 border-[#FF3B1A] shadow-[0_18px_40px_-10px_rgba(255,59,26,0.45)]'
-                      : 'bg-[#1D3124]/92 border-[#EADBBF]/28'
+                      ? 'bg-[#233A2B] border-[#FF3B1A] shadow-[0_18px_40px_-10px_rgba(255,59,26,0.38)]'
+                      : 'bg-[#FAF4E9]/95 border-[#233A2B]/18'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] font-mono-tabular font-bold tracking-wider text-[#EADBBF]/85 uppercase truncate">
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSpotlight ? 'text-[#FF3B1A]' : 'text-[#EADBBF]'}`} />
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[10px] font-mono-tabular font-bold tracking-wider uppercase truncate ${
+                        isSpotlight ? 'text-[#EADBBF]/90' : 'text-[#233A2B]/75'
+                      }`}
+                    >
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSpotlight ? 'text-[#FF3B1A]' : 'text-[#233A2B]'}`} />
                       <span className="truncate">{card.tag}</span>
                     </span>
                   </div>
                   <div className="text-lg font-mono-tabular font-extrabold text-[#FF3B1A]">
                     {card.metric}
                   </div>
-                  <div className="text-sm font-bold text-[#EADBBF] mt-0.5">{card.title}</div>
-                  <p className="text-[11px] text-[#EADBBF]/78 mt-1 leading-snug">{card.subtitle}</p>
+                  <div className={`text-sm font-bold mt-0.5 ${isSpotlight ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
+                    {card.title}
+                  </div>
+                  <p className={`text-[11px] mt-1 leading-snug ${isSpotlight ? 'text-[#EADBBF]/80' : 'text-[#233A2B]/75'}`}>
+                    {card.subtitle}
+                  </p>
                 </div>
               </div>
             );
@@ -445,15 +453,15 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
       {/* Bottom 12-Second Timeline Progress Bar */}
       <div className="relative z-20 px-5 sm:px-8 pb-6 pt-3">
         <div className="max-w-3xl mx-auto space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-mono-tabular text-[#EADBBF]/80">
-            <span className="font-semibold text-[#EADBBF]">
+          <div className="flex items-center justify-between text-xs font-mono-tabular text-[#233A2B]/80">
+            <span className="font-bold text-[#233A2B]">
               {activeIdx + 1} / {cards.length} · {spotlightCard.title}
             </span>
-            <span>
+            <span className="font-semibold">
               {formatSecondsMMSS(elapsedMs)} / 00:12
             </span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-[#EADBBF]/15 overflow-hidden">
+          <div className="h-1.5 w-full rounded-full bg-[#233A2B]/15 overflow-hidden">
             <div
               className="h-full rounded-full bg-[#FF3B1A]"
               style={{ width: `${progressPct}%` }}
@@ -464,7 +472,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
               <div
                 key={c.id}
                 className={`h-1 flex-1 rounded-full transition-colors ${
-                  idx <= activeIdx ? 'bg-[#EADBBF]' : 'bg-[#EADBBF]/18'
+                  idx <= activeIdx ? 'bg-[#233A2B]' : 'bg-[#233A2B]/18'
                 }`}
               />
             ))}
