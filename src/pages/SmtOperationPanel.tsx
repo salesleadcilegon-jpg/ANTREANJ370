@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  LocateFixed,
   Lock,
+  MapPin,
   Pause,
   Play,
   UserCheck,
@@ -17,9 +19,16 @@ import type {
 import { ROTATION_ORDER } from '../shared/queueLogic';
 import {
   apiCompleteBuddy,
+  apiGpsCheckIn,
   apiStartBuddy,
   apiTogglePause,
 } from '../services/apiClient';
+import {
+  DEFAULT_CHECKIN_RADIUS_METERS,
+  DEFAULT_STORE_LATITUDE,
+  DEFAULT_STORE_LONGITUDE,
+  evaluateStoreGeofence,
+} from '../utils/geofence';
 import { calculateCrPercent } from '../utils/weeklyInsights';
 import { formatDurationSeconds, formatIdr } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
@@ -43,6 +52,12 @@ export function SmtOperationPanel({
   const [txAmountInput, setTxAmountInput] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [gpsStatus, setGpsStatus] = useState<{
+    state: 'IDLE' | 'LOCATING' | 'OK' | 'OUT_OF_RANGE' | 'ERROR';
+    message?: string;
+    distanceMeters?: number;
+    coords?: { lat: number; lng: number; accuracy?: number };
+  }>({ state: 'IDLE' });
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -208,6 +223,75 @@ export function SmtOperationPanel({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const storeLat = snapshot.settings.storeLatitude ?? DEFAULT_STORE_LATITUDE;
+  const storeLng = snapshot.settings.storeLongitude ?? DEFAULT_STORE_LONGITUDE;
+  const checkInRadius = snapshot.settings.checkInRadiusMeters ?? DEFAULT_CHECKIN_RADIUS_METERS;
+
+  const handleGpsCheckIn = () => {
+    if (!('geolocation' in navigator)) {
+      const msg = 'Browser perangkat ini tidak mendukung GPS / Geolocation.';
+      setGpsStatus({ state: 'ERROR', message: msg });
+      onNotify('error', msg);
+      return;
+    }
+
+    setBusyAction('GPS_CHECKIN');
+    setGpsStatus({ state: 'LOCATING', message: 'Membaca koordinat GPS perangkat...' });
+
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const accuracy = Number.isFinite(position.coords.accuracy)
+          ? Math.round(position.coords.accuracy)
+          : undefined;
+        const localEval = evaluateStoreGeofence(lat, lng, storeLat, storeLng, checkInRadius);
+
+        try {
+          const res = await apiGpsCheckIn({
+            employeeId: currentSmt.employeeId,
+            latitude: lat,
+            longitude: lng,
+            accuracyMeters: accuracy,
+          });
+          onSnapshotUpdate(res.snapshot);
+          setGpsStatus({
+            state: 'OK',
+            distanceMeters: res.distanceMeters,
+            message: res.message,
+            coords: { lat, lng, accuracy },
+          });
+          onNotify('success', res.message);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Verifikasi absensi GPS gagal.';
+          setGpsStatus({
+            state: localEval.withinRadius ? 'ERROR' : 'OUT_OF_RANGE',
+            distanceMeters: localEval.distanceMeters,
+            message: msg,
+            coords: { lat, lng, accuracy },
+          });
+          onNotify('error', msg);
+        } finally {
+          setBusyAction(null);
+        }
+      },
+      (geoErr) => {
+        let msg = 'Gagal membaca lokasi GPS perangkat.';
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+          msg = 'Izin lokasi GPS ditolak. Aktifkan izin Lokasi untuk browser ini agar dapat absen di Informa Cilegon Center Mall.';
+        } else if (geoErr.code === geoErr.POSITION_UNAVAILABLE) {
+          msg = 'Sinyal GPS tidak tersedia. Pastikan GPS/Lokasi perangkat menyala.';
+        } else if (geoErr.code === geoErr.TIMEOUT) {
+          msg = 'Waktu pencarian GPS habis. Coba lagi di area terbuka atau dekat jendela.';
+        }
+        setGpsStatus({ state: 'ERROR', message: msg });
+        onNotify('error', msg);
+        setBusyAction(null);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
   };
 
   const liveElapsedSec = activeSession
@@ -469,6 +553,55 @@ export function SmtOperationPanel({
                 {formatIdr(personalTodaySales)}
               </div>
             </div>
+          </div>
+
+          {/* GPS Geofence Attendance Check-In */}
+          <div className="rounded-2xl glass-panel p-5 space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF3B1A]">
+                  <MapPin className="w-4 h-4" />
+                  Absensi Lokasi GPS · {snapshot.settings.storeName}
+                </div>
+                <p className="text-xs text-[#233A2B]/75">
+                  Pendaftaran antrian otomatis memverifikasi titik lokasi perangkat Anda dalam radius{' '}
+                  <span className="font-mono-tabular font-bold text-[#233A2B]">{checkInRadius} m</span>{' '}
+                  dari koordinat{' '}
+                  <span className="font-mono-tabular font-semibold text-[#233A2B]">
+                    {storeLat.toFixed(4)}, {storeLng.toFixed(4)}
+                  </span>.
+                </p>
+              </div>
+              <Button3D
+                variant="navy"
+                size="sm"
+                loading={busyAction === 'GPS_CHECKIN'}
+                onClick={handleGpsCheckIn}
+                icon={<LocateFixed className="w-4 h-4" />}
+              >
+                {queueEntry ? 'Verifikasi Absen GPS' : 'Absen & Daftar Antrian (GPS)'}
+              </Button3D>
+            </div>
+
+            {gpsStatus.state !== 'IDLE' && (
+              <div
+                role="status"
+                className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
+                  gpsStatus.state === 'OK'
+                    ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
+                    : gpsStatus.state === 'LOCATING'
+                      ? 'bg-[#EADBBF]/80 border-[#233A2B]/20 text-[#233A2B]'
+                      : 'bg-[#FFE4DE] border-[#FF3B1A]/50 text-[#7A1806]'
+                }`}
+              >
+                <span>{gpsStatus.message}</span>
+                {gpsStatus.distanceMeters !== undefined && Number.isFinite(gpsStatus.distanceMeters) && (
+                  <span className="font-mono-tabular font-bold shrink-0">
+                    Jarak: {gpsStatus.distanceMeters} m
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

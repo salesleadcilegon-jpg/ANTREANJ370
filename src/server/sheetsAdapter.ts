@@ -13,6 +13,13 @@ import type {
   StandbySlotCode,
   TransactionRecord,
 } from '../types/buddyQueue';
+import {
+  DEFAULT_CHECKIN_RADIUS_METERS,
+  DEFAULT_STORE_LATITUDE,
+  DEFAULT_STORE_LONGITUDE,
+  isValidCoordinatePair,
+  sanitizeRadiusMeters,
+} from '../utils/geofence';
 import { extractSpreadsheetId, normalizePhotoUrl } from '../utils/photoUrl';
 import { getWibParts } from '../utils/wibTime';
 
@@ -74,6 +81,15 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
     const raw = await fs.readFile(DATA_FILE, 'utf8');
     const parsed = JSON.parse(raw) as PersistedEnvelope;
     if (parsed && parsed.db && parsed.credentials) {
+      if (
+        !isValidCoordinatePair(parsed.db.settings.storeLatitude, parsed.db.settings.storeLongitude)
+      ) {
+        parsed.db.settings.storeLatitude = DEFAULT_STORE_LATITUDE;
+        parsed.db.settings.storeLongitude = DEFAULT_STORE_LONGITUDE;
+      }
+      parsed.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(
+        parsed.db.settings.checkInRadiusMeters,
+      );
       memoryEnvelopeFallback = parsed;
       // On cold boot of local/serverless store, hydrate once from live Google Sheet if no sessions yet
       if (!hasAttemptedInitialHydration && parsed.db.buddySessions.length === 0) {
@@ -373,6 +389,18 @@ function buildDatabaseFromTabRows(
     }
     if (key === 'last_closing_timestamp') {
       db.settings.lastClosingTimestamp = val || null;
+    }
+    if (key === 'store_latitude') {
+      const n = Number(val);
+      if (Number.isFinite(n) && n >= -90 && n <= 90) db.settings.storeLatitude = n;
+    }
+    if (key === 'store_longitude') {
+      const n = Number(val);
+      if (Number.isFinite(n) && n >= -180 && n <= 180) db.settings.storeLongitude = n;
+    }
+    if (key === 'checkin_radius_meters') {
+      const n = Number(val);
+      if (Number.isFinite(n)) db.settings.checkInRadiusMeters = sanitizeRadiusMeters(n);
     }
   }
 
@@ -868,6 +896,9 @@ async function syncToGoogleSheetsWithToken(
         ['report_status', db.settings.reportStatus],
         ['operational_date', db.settings.operationalDate],
         ['last_closing_timestamp', db.settings.lastClosingTimestamp ?? ''],
+        ['store_latitude', String(db.settings.storeLatitude)],
+        ['store_longitude', String(db.settings.storeLongitude)],
+        ['checkin_radius_meters', String(db.settings.checkInRadiusMeters)],
       ],
     },
     {

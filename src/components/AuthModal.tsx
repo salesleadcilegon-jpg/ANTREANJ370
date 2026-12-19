@@ -199,39 +199,8 @@ export function AuthModal({
         </div>
 
         {tab === 'ADMIN' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl bg-[#EADBBF]/75 border border-[#233A2B]/15 p-3.5 space-y-2.5">
-              <p className="text-xs text-[#233A2B]/80 leading-relaxed">
-                Masuk langsung sebagai <strong>Administrator</strong> menggunakan akun Gmail yang memiliki akses edit ke Google Sheets toko.
-              </p>
-              <button
-                type="button"
-                disabled={googleLoading || loading}
-                onClick={() => void handleGoogleAdminLogin(false)}
-                className="gsi-material-button w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-white text-[#1f1f1f] border border-[#747775]/40 text-sm font-semibold shadow-sm hover:bg-[#f7f8f8] disabled:opacity-60 cursor-pointer"
-              >
-                <GoogleGlyph />
-                <span>
-                  {googleLoading ? 'Memverifikasi akun Google...' : 'Sign in with Google (Admin)'}
-                </span>
-              </button>
-              {existingGoogleToken && (
-                <button
-                  type="button"
-                  disabled={googleLoading || loading}
-                  onClick={() => void handleGoogleAdminLogin(true)}
-                  className="w-full py-2 rounded-xl bg-[#233A2B] text-[#EADBBF] text-xs font-bold hover:bg-[#2E4B38] disabled:opacity-60 cursor-pointer"
-                >
-                  Lanjutkan dengan Sesi Google Aktif
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-[#233A2B]/45">
-              <span className="h-px flex-1 bg-[#233A2B]/15" />
-              <span>Atau Passcode</span>
-              <span className="h-px flex-1 bg-[#233A2B]/15" />
-            </div>
+          <div className="rounded-2xl bg-[#EADBBF]/70 border border-[#233A2B]/15 px-3.5 py-2.5 text-[11px] text-[#233A2B]/80 leading-relaxed">
+            Login Passcode, Antrian, Sinkronisasi CSV/GAS, dan <strong>Voice Studio</strong> berjalan penuh tanpa Firebase.
           </div>
         )}
 
@@ -273,6 +242,9 @@ export function AuthModal({
                   minLength={4}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]"
                 />
+                <p className="mt-1.5 text-[11px] text-[#233A2B]/65">
+                  Setelah masuk, lakukan <strong>Absen GPS</strong> di dalam area Informa Cilegon Center Mall untuk mendaftar ke antrian.
+                </p>
               </div>
             </>
           )}
@@ -338,6 +310,37 @@ export function AuthModal({
                   : `Masuk sebagai ${tab}`}
           </Button3D>
         </form>
+
+        {tab === 'ADMIN' && (
+          <div className="space-y-2.5 pt-1">
+            <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-[#233A2B]/45">
+              <span className="h-px flex-1 bg-[#233A2B]/15" />
+              <span>Opsional · Google OAuth</span>
+              <span className="h-px flex-1 bg-[#233A2B]/15" />
+            </div>
+            <button
+              type="button"
+              disabled={googleLoading || loading}
+              onClick={() => void handleGoogleAdminLogin(false)}
+              className="gsi-material-button w-full inline-flex items-center justify-center gap-2.5 px-4 py-2 rounded-xl bg-white text-[#1f1f1f] border border-[#747775]/40 text-xs font-semibold shadow-sm hover:bg-[#f7f8f8] disabled:opacity-60 cursor-pointer"
+            >
+              <GoogleGlyph />
+              <span>
+                {googleLoading ? 'Memverifikasi akun Google...' : 'Sign in with Google (Opsional)'}
+              </span>
+            </button>
+            {existingGoogleToken && (
+              <button
+                type="button"
+                disabled={googleLoading || loading}
+                onClick={() => void handleGoogleAdminLogin(true)}
+                className="w-full py-2 rounded-xl bg-[#233A2B] text-[#EADBBF] text-xs font-bold hover:bg-[#2E4B38] disabled:opacity-60 cursor-pointer"
+              >
+                Lanjutkan dengan Sesi Google Aktif
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

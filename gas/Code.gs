@@ -78,6 +78,9 @@ function setupSpreadsheet() {
       ['report_status', 'IN_PROGRESS'],
       ['operational_date', wib.date],
       ['last_closing_timestamp', ''],
+      ['store_latitude', '-6.0246'],
+      ['store_longitude', '106.0699'],
+      ['checkin_radius_meters', '200'],
     ];
     settingsSheet.getRange(2, 1, defaultSettings.length, 2).setValues(defaultSettings);
   }
@@ -274,6 +277,9 @@ function syncSnapshotToSheets_(ss, db) {
       ['report_status', db.settings.reportStatus],
       ['operational_date', db.settings.operationalDate],
       ['last_closing_timestamp', db.settings.lastClosingTimestamp || ''],
+      ['store_latitude', String(db.settings.storeLatitude !== undefined ? db.settings.storeLatitude : -6.0246)],
+      ['store_longitude', String(db.settings.storeLongitude !== undefined ? db.settings.storeLongitude : 106.0699)],
+      ['checkin_radius_meters', String(db.settings.checkInRadiusMeters !== undefined ? db.settings.checkInRadiusMeters : 200)],
     ]
   );
 

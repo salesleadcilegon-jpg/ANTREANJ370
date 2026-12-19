@@ -112,6 +112,9 @@ export interface SystemSettingsState {
   reportStatus: DailyReportStatus;
   operationalDate: string; // YYYY-MM-DD in Asia/Jakarta
   lastClosingTimestamp: string | null;
+  storeLatitude: number;
+  storeLongitude: number;
+  checkInRadiusMeters: number;
   slots: StandbySlotConfig[];
 }
 

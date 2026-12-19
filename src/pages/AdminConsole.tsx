@@ -10,8 +10,10 @@ import {
   Download,
   FileSpreadsheet,
   Link2,
+  LocateFixed,
   Lock,
   LogOut,
+  MapPin,
   Plus,
   RefreshCw,
   Save,
@@ -49,6 +51,11 @@ import {
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
 } from '../services/googleWorkspaceAuth';
+import {
+  DEFAULT_CHECKIN_RADIUS_METERS,
+  DEFAULT_STORE_LATITUDE,
+  DEFAULT_STORE_LONGITUDE,
+} from '../utils/geofence';
 import { extractSpreadsheetId } from '../utils/photoUrl';
 import { formatIdr } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
@@ -104,6 +111,15 @@ export function AdminConsole({
 }: AdminConsoleProps) {
   const [closingTime, setClosingTime] = useState(snapshot.settings.closingTimeWib);
   const [slots, setSlots] = useState(snapshot.settings.slots);
+  const [storeLat, setStoreLat] = useState(
+    String(snapshot.settings.storeLatitude ?? DEFAULT_STORE_LATITUDE),
+  );
+  const [storeLng, setStoreLng] = useState(
+    String(snapshot.settings.storeLongitude ?? DEFAULT_STORE_LONGITUDE),
+  );
+  const [checkInRadius, setCheckInRadius] = useState(
+    String(snapshot.settings.checkInRadiusMeters ?? DEFAULT_CHECKIN_RADIUS_METERS),
+  );
   const [newSmtId, setNewSmtId] = useState('');
   const [newSmtName, setNewSmtName] = useState('');
   const [newSmtPhotoUrl, setNewSmtPhotoUrl] = useState('');
@@ -187,10 +203,18 @@ export function AdminConsole({
           <div className="space-y-2">
             <h1 className="text-2xl font-bold text-[#233A2B]">Akses Khusus Administrator</h1>
             <p className="text-sm text-[#233A2B]/75 leading-relaxed">
-              Masuk langsung dengan akun Gmail yang memiliki akses edit Google Sheets toko, atau gunakan Passcode Admin.
+              Masuk dengan Passcode Administrator (aktif penuh tanpa Firebase). Tombol Google Sign-In opsional hanya dibutuhkan jika Anda ingin menulis langsung ke Google Sheets API dari browser.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+            <Button3D
+              variant="emerald"
+              onClick={onRequireLogin}
+              icon={<ShieldCheck className="w-4 h-4" />}
+              className="w-full sm:w-auto"
+            >
+              Masuk Admin via Passcode
+            </Button3D>
             <button
               type="button"
               disabled={busy === 'GOOGLE_ADMIN_LOGIN'}
@@ -199,17 +223,9 @@ export function AdminConsole({
             >
               <GoogleIcon />
               <span>
-                {busy === 'GOOGLE_ADMIN_LOGIN' ? 'Memverifikasi...' : 'Sign in with Google'}
+                {busy === 'GOOGLE_ADMIN_LOGIN' ? 'Memverifikasi...' : 'Sign in with Google (Opsional)'}
               </span>
             </button>
-            <Button3D
-              variant="navy"
-              onClick={onRequireLogin}
-              icon={<ShieldCheck className="w-4 h-4" />}
-              className="w-full sm:w-auto"
-            >
-              Masuk via Passcode
-            </Button3D>
           </div>
         </div>
       </div>
@@ -217,16 +233,48 @@ export function AdminConsole({
   }
 
   const handleSaveSettings = async () => {
+    const parsedLat = Number(storeLat);
+    const parsedLng = Number(storeLng);
+    const parsedRadius = Number(checkInRadius);
+    if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      onNotify('error', 'Koordinat Latitude dan Longitude toko harus berupa angka valid.');
+      return;
+    }
     setBusy('SETTINGS');
     try {
-      const next = await apiUpdateSettings({ closingTimeWib: closingTime, slots });
+      const next = await apiUpdateSettings({
+        closingTimeWib: closingTime,
+        slots,
+        storeLatitude: parsedLat,
+        storeLongitude: parsedLng,
+        checkInRadiusMeters: Number.isFinite(parsedRadius) ? parsedRadius : DEFAULT_CHECKIN_RADIUS_METERS,
+      });
       onSnapshotUpdate(next);
-      onNotify('success', 'Pengaturan sistem & slot standby berhasil disimpan.');
+      setStoreLat(String(next.settings.storeLatitude));
+      setStoreLng(String(next.settings.storeLongitude));
+      setCheckInRadius(String(next.settings.checkInRadiusMeters));
+      onNotify('success', 'Pengaturan sistem, slot standby & geofence GPS berhasil disimpan.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
     } finally {
       setBusy(null);
     }
+  };
+
+  const handleUseCurrentGps = () => {
+    if (!('geolocation' in navigator)) {
+      onNotify('error', 'Browser ini tidak mendukung Geolocation.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setStoreLat(pos.coords.latitude.toFixed(6));
+        setStoreLng(pos.coords.longitude.toFixed(6));
+        onNotify('success', 'Koordinat lokasi saat ini berhasil diisi. Klik SAVE untuk menyimpan.');
+      },
+      () => onNotify('error', 'Gagal membaca lokasi perangkat. Pastikan izin GPS aktif.'),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
   };
 
   const handleCloseDaily = async () => {
@@ -722,6 +770,63 @@ export function AdminConsole({
                 </label>
               </div>
             ))}
+          </div>
+
+          <div className="pt-3 border-t border-[#233A2B]/14 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#FF3B1A]">
+                <MapPin className="w-3.5 h-3.5" />
+                Titik Koordinat Absensi GPS Toko
+              </div>
+              <button
+                type="button"
+                onClick={handleUseCurrentGps}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#233A2B] hover:text-[#FF3B1A] cursor-pointer"
+              >
+                <LocateFixed className="w-3.5 h-3.5" />
+                Gunakan Lokasi Saat Ini
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="store-lat-input" className="block text-[11px] font-medium text-[#233A2B]/75 mb-1">
+                  Latitude
+                </label>
+                <input
+                  id="store-lat-input"
+                  type="text"
+                  value={storeLat}
+                  onChange={(e) => setStoreLat(e.target.value)}
+                  className={`${INPUT_CLASS} w-full font-mono-tabular text-xs`}
+                />
+              </div>
+              <div>
+                <label htmlFor="store-lng-input" className="block text-[11px] font-medium text-[#233A2B]/75 mb-1">
+                  Longitude
+                </label>
+                <input
+                  id="store-lng-input"
+                  type="text"
+                  value={storeLng}
+                  onChange={(e) => setStoreLng(e.target.value)}
+                  className={`${INPUT_CLASS} w-full font-mono-tabular text-xs`}
+                />
+              </div>
+              <div>
+                <label htmlFor="store-radius-input" className="block text-[11px] font-medium text-[#233A2B]/75 mb-1">
+                  Radius (meter)
+                </label>
+                <input
+                  id="store-radius-input"
+                  type="number"
+                  min={50}
+                  max={2000}
+                  value={checkInRadius}
+                  onChange={(e) => setCheckInRadius(e.target.value)}
+                  className={`${INPUT_CLASS} w-full font-mono-tabular text-xs`}
+                />
+              </div>
+            </div>
           </div>
 
           <Button3D

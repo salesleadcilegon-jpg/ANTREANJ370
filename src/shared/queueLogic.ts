@@ -10,6 +10,11 @@ import type {
   StandbySlotConfig,
   TransactionRecord,
 } from '../types/buddyQueue';
+import {
+  DEFAULT_CHECKIN_RADIUS_METERS,
+  DEFAULT_STORE_LATITUDE,
+  DEFAULT_STORE_LONGITUDE,
+} from '../utils/geofence';
 import { getWibParts, parseClosingMinutes } from '../utils/wibTime';
 
 export const ROTATION_ORDER: StandbySlotCode[] = ['L1-A', 'L1-B', 'L2-A'];
@@ -156,6 +161,9 @@ export function createInitialDatabase(now: Date = new Date()): BuddyQueueDatabas
       reportStatus: 'IN_PROGRESS',
       operationalDate: wib.date,
       lastClosingTimestamp: null,
+      storeLatitude: DEFAULT_STORE_LATITUDE,
+      storeLongitude: DEFAULT_STORE_LONGITUDE,
+      checkInRadiusMeters: DEFAULT_CHECKIN_RADIUS_METERS,
       slots: cloneDbSlots(DEFAULT_STANDBY_SLOTS),
     },
     smtMaster: JSON.parse(JSON.stringify(DEFAULT_SMT_MASTER)) as SmtMasterRecord[],

@@ -16,6 +16,11 @@ import {
   togglePauseSmt,
 } from '../shared/queueLogic';
 import type { PublicQueueSnapshot, SmtMasterRecord, StandbySlotConfig } from '../types/buddyQueue';
+import {
+  evaluateStoreGeofence,
+  isValidCoordinatePair,
+  sanitizeRadiusMeters,
+} from '../utils/geofence';
 import { normalizePhotoUrl } from '../utils/photoUrl';
 import { getWibParts, isPastClosingWib } from '../utils/wibTime';
 import {
@@ -617,6 +622,176 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
+      // SMT GPS Geofence Attendance Check-In & Queue Registration
+      if (method === 'POST' && pathname === '/api/queue/check-in') {
+        const authUser = authenticateRoles(req, res, 'SMT', 'ADMIN');
+        if (!authUser) return;
+
+        const body = await readJsonBody(req);
+        const employeeId = (
+          typeof body.employeeId === 'string' && body.employeeId.trim()
+            ? body.employeeId.trim()
+            : authUser.employeeId ?? ''
+        ).toUpperCase();
+        const latitude = Number(body.latitude);
+        const longitude = Number(body.longitude);
+        const accuracyMeters =
+          body.accuracyMeters !== undefined && Number.isFinite(Number(body.accuracyMeters))
+            ? Math.round(Number(body.accuracyMeters))
+            : undefined;
+
+        if (!employeeId) {
+          sendJson(res, 400, { ok: false, error: 'Employee ID wajib diisi.' });
+          return;
+        }
+        if (authUser.role === 'SMT' && authUser.employeeId !== employeeId) {
+          sendJson(res, 403, {
+            ok: false,
+            error: 'SMT hanya dapat melakukan absensi GPS untuk akunnya sendiri.',
+          });
+          return;
+        }
+
+        const currentEnv = await readEnvelope();
+        const smt = currentEnv.db.smtMaster.find(
+          (s) => s.employeeId === employeeId && s.activeStatus === 'ACTIVE',
+        );
+        if (!smt) {
+          sendJson(res, 404, {
+            ok: false,
+            error: 'Akun SMT aktif tidak ditemukan di SMT_MASTER.',
+          });
+          return;
+        }
+
+        const geo = evaluateStoreGeofence(
+          latitude,
+          longitude,
+          currentEnv.db.settings.storeLatitude,
+          currentEnv.db.settings.storeLongitude,
+          currentEnv.db.settings.checkInRadiusMeters,
+        );
+
+        if (!geo.validCoordinates) {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'INVALID_COORDS',
+            error: 'Koordinat GPS tidak valid. Pastikan GPS perangkat aktif dan izinkan akses lokasi.',
+          });
+          return;
+        }
+
+        if (!geo.withinRadius) {
+          sendJson(res, 403, {
+            ok: false,
+            code: 'OUT_OF_RANGE',
+            distanceMeters: geo.distanceMeters,
+            radiusMeters: geo.radiusMeters,
+            error: `Absensi ditolak: jarak Anda ${geo.distanceMeters} m dari ${currentEnv.db.settings.storeName} (batas radius ${geo.radiusMeters} m).`,
+          });
+          return;
+        }
+
+        type CheckInResult = {
+          ok: boolean;
+          alreadyQueued: boolean;
+          message: string;
+          distanceMeters: number;
+          radiusMeters: number;
+          db: typeof currentEnv.db;
+        };
+
+        const out = await mutateEnvelope<CheckInResult>(async (env) => {
+          const wib = getWibParts(new Date());
+          const opDate = env.db.settings.operationalDate;
+          const existing = env.db.dailyQueue.find(
+            (q) =>
+              q.date === opDate &&
+              q.employeeId === employeeId &&
+              q.queueStatus !== 'OFFLINE',
+          );
+
+          const accNote = accuracyMeters !== undefined ? `±${accuracyMeters}m` : 'n/a';
+          const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
+
+          if (existing) {
+            env.db.auditLog.unshift({
+              id: `AUD-${Date.now()}`,
+              timestamp: wib.isoWib,
+              user: authUser.employeeId ?? authUser.displayName ?? employeeId,
+              action: 'GPS_CHECK_IN_VERIFIED',
+              previousValue: `Status=${existing.queueStatus}`,
+              newValue: `${employeeId} terverifikasi di lokasi ${coordText}`,
+            });
+            env.db.stateVersion += 1;
+            return {
+              envelope: env,
+              changed: true,
+              result: {
+                ok: true,
+                alreadyQueued: true,
+                distanceMeters: geo.distanceMeters,
+                radiusMeters: geo.radiusMeters,
+                message: `Absensi GPS terverifikasi (${geo.distanceMeters} m dari toko). ${smt.smtName} sudah terdaftar di antrian (${existing.queueStatus}).`,
+                db: env.db,
+              },
+            };
+          }
+
+          const mutation = registerSmtToQueue(env.db, {
+            employeeId,
+            actor: `GPS_CHECK_IN:${employeeId}`,
+          });
+          if (!mutation.ok || !mutation.data) {
+            return {
+              envelope: env,
+              changed: false,
+              result: {
+                ok: false,
+                alreadyQueued: false,
+                distanceMeters: geo.distanceMeters,
+                radiusMeters: geo.radiusMeters,
+                message: mutation.error || 'Gagal mendaftarkan SMT ke antrian.',
+                db: env.db,
+              },
+            };
+          }
+
+          mutation.db.auditLog.unshift({
+            id: `AUD-${Date.now()}-GPS`,
+            timestamp: wib.isoWib,
+            user: authUser.employeeId ?? authUser.displayName ?? employeeId,
+            action: 'GPS_CHECK_IN_REGISTERED',
+            previousValue: 'UNREGISTERED',
+            newValue: `${employeeId}#${mutation.data.queueNumber} @ ${coordText}`,
+          });
+          env.db = mutation.db;
+          return {
+            envelope: env,
+            changed: true,
+            result: {
+              ok: true,
+              alreadyQueued: false,
+              distanceMeters: geo.distanceMeters,
+              radiusMeters: geo.radiusMeters,
+              message: `Absensi GPS berhasil (${geo.distanceMeters} m dari toko)! ${smt.smtName} terdaftar ke ekor antrian #${mutation.data.queueNumber}.`,
+              db: env.db,
+            },
+          };
+        });
+
+        sendJson(res, out.ok ? 200 : 400, {
+          ok: out.ok,
+          alreadyQueued: out.alreadyQueued,
+          distanceMeters: out.distanceMeters,
+          radiusMeters: out.radiusMeters,
+          message: out.message,
+          error: out.ok ? undefined : out.message,
+          snapshot: buildPublicSnapshot(out.db, authUser.role === 'ADMIN'),
+        });
+        return;
+      }
+
       // Cancel active buddy session (Admin)
       if (method === 'POST' && pathname === '/api/buddy/cancel') {
         const authUser = authenticateRoles(req, res, 'ADMIN');
@@ -978,7 +1153,7 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Admin: Configure standby slots / closing time
+      // Admin: Configure standby slots / closing time / GPS geofence
       if (method === 'POST' && pathname === '/api/admin/settings') {
         const authUser = authenticateRoles(req, res, 'ADMIN');
         if (!authUser) return;
@@ -987,12 +1162,29 @@ export function createApiHandler(): ApiRequestHandler {
         const closingTimeWib =
           typeof body.closingTimeWib === 'string' ? body.closingTimeWib.trim() : undefined;
         const slots = Array.isArray(body.slots) ? (body.slots as StandbySlotConfig[]) : undefined;
+        const storeLatitude =
+          body.storeLatitude !== undefined ? Number(body.storeLatitude) : undefined;
+        const storeLongitude =
+          body.storeLongitude !== undefined ? Number(body.storeLongitude) : undefined;
+        const checkInRadiusMeters =
+          body.checkInRadiusMeters !== undefined ? Number(body.checkInRadiusMeters) : undefined;
 
         const out = await mutateEnvelope(async (env) => {
           const wib = getWibParts(new Date());
-          const prev = `${env.db.settings.closingTimeWib} | slots=${env.db.settings.slots.filter((s) => s.active).length}`;
+          const prev = `${env.db.settings.closingTimeWib} | slots=${env.db.settings.slots.filter((s) => s.active).length} | geo=${env.db.settings.storeLatitude},${env.db.settings.storeLongitude} r=${env.db.settings.checkInRadiusMeters}m`;
           if (closingTimeWib && /^\d{2}:\d{2}$/.test(closingTimeWib)) {
             env.db.settings.closingTimeWib = closingTimeWib;
+          }
+          if (
+            storeLatitude !== undefined &&
+            storeLongitude !== undefined &&
+            isValidCoordinatePair(storeLatitude, storeLongitude)
+          ) {
+            env.db.settings.storeLatitude = Number(storeLatitude.toFixed(6));
+            env.db.settings.storeLongitude = Number(storeLongitude.toFixed(6));
+          }
+          if (checkInRadiusMeters !== undefined && Number.isFinite(checkInRadiusMeters)) {
+            env.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(checkInRadiusMeters);
           }
           if (slots && slots.length === 3) {
             env.db.settings.slots = slots.map((s) => ({
@@ -1009,7 +1201,7 @@ export function createApiHandler(): ApiRequestHandler {
             user: authUser.displayName ?? 'ADMIN',
             action: 'UPDATE_SYSTEM_SETTINGS',
             previousValue: prev,
-            newValue: `${env.db.settings.closingTimeWib} | slots=${env.db.settings.slots.filter((s) => s.active).length}`,
+            newValue: `${env.db.settings.closingTimeWib} | slots=${env.db.settings.slots.filter((s) => s.active).length} | geo=${env.db.settings.storeLatitude},${env.db.settings.storeLongitude} r=${env.db.settings.checkInRadiusMeters}m`,
           });
           const evaluated = evaluateClosingAndRollover(
             env.db,

@@ -153,6 +153,25 @@ export async function apiTogglePause(employeeId: string, action: 'PAUSE' | 'RESU
   return res.snapshot;
 }
 
+export async function apiGpsCheckIn(params: {
+  employeeId: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+}): Promise<{
+  ok: boolean;
+  alreadyQueued: boolean;
+  distanceMeters: number;
+  radiusMeters: number;
+  message: string;
+  snapshot: PublicQueueSnapshot;
+}> {
+  return apiFetch('/api/queue/check-in', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+}
+
 export async function apiCancelBuddy(sessionId: string, reason: string): Promise<PublicQueueSnapshot> {
   const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/buddy/cancel', {
     method: 'POST',
@@ -206,6 +225,9 @@ export async function apiUpsertSmt(
 export async function apiUpdateSettings(params: {
   closingTimeWib?: string;
   slots?: StandbySlotConfig[];
+  storeLatitude?: number;
+  storeLongitude?: number;
+  checkInRadiusMeters?: number;
 }): Promise<PublicQueueSnapshot> {
   const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/admin/settings', {
     method: 'POST',

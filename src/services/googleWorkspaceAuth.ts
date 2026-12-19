@@ -17,8 +17,25 @@ export const GOOGLE_WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets.readonly',
 ] as const;
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+let cachedAuth: ReturnType<typeof getAuth> | null = null;
+let initFailed = false;
+
+function getFirebaseAuth() {
+  if (initFailed) return null;
+  if (cachedAuth) return cachedAuth;
+  try {
+    if (!firebaseConfig || !('apiKey' in firebaseConfig) || !firebaseConfig.apiKey) {
+      initFailed = true;
+      return null;
+    }
+    const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+    cachedAuth = getAuth(app);
+    return cachedAuth;
+  } catch {
+    initFailed = true;
+    return null;
+  }
+}
 
 const provider = new GoogleAuthProvider();
 for (const scope of GOOGLE_WORKSPACE_SCOPES) {
@@ -33,6 +50,11 @@ export function initGoogleWorkspaceAuth(
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthCleared?: () => void,
 ): () => void {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    onAuthCleared?.();
+    return () => {};
+  }
   return onAuthStateChanged(auth, (user) => {
     if (user) {
       if (cachedAccessToken) {
@@ -52,6 +74,10 @@ export async function signInWithGoogleWorkspace(): Promise<{
   user: User;
   accessToken: string;
 }> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Google Sign-In tidak aktif. Gunakan login Passcode Admin.');
+  }
   isSigningIn = true;
   try {
     const result = await signInWithPopup(auth, provider);
@@ -75,6 +101,9 @@ export function clearGoogleWorkspaceToken(): void {
 }
 
 export async function signOutGoogleWorkspace(): Promise<void> {
-  await signOut(auth);
+  const auth = getFirebaseAuth();
+  if (auth) {
+    await signOut(auth);
+  }
   cachedAccessToken = null;
 }
