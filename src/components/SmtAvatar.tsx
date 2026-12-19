@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { normalizePhotoUrl } from '../utils/photoUrl';
 
 interface SmtAvatarProps {
   name: string;
@@ -46,7 +47,8 @@ export function SmtAvatar({
   highlight = false,
 }: SmtAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
-  const showImage = Boolean(photoUrl && photoUrl.trim() && !imgFailed);
+  const resolvedUrl = normalizePhotoUrl(photoUrl);
+  const showImage = Boolean(resolvedUrl && !imgFailed);
   const ringClass = highlight
     ? 'ring-2 ring-[#FF3B1A] ring-offset-2 ring-offset-[#16261B]'
     : 'ring-1 ring-[#EADBBF]/25';
@@ -57,7 +59,7 @@ export function SmtAvatar({
     >
       {showImage ? (
         <img
-          src={photoUrl}
+          src={resolvedUrl}
           alt={`Foto profil ${name}`}
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}

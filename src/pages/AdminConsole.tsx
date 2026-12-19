@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -10,12 +10,15 @@ import {
   FileSpreadsheet,
   Link2,
   Lock,
+  LogOut,
   Plus,
   RefreshCw,
   Save,
   ShieldAlert,
   ShieldCheck,
+  UploadCloud,
 } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import type {
   AuthSessionUser,
   PublicQueueSnapshot,
@@ -27,13 +30,23 @@ import {
   apiCorrectTransaction,
   apiDownloadXlsxTemplate,
   apiFetchGasCode,
+  apiGetSheetsInfo,
   apiMoveQueue,
   apiNewOperationalDay,
+  apiPushSnapshotToSheet,
   apiRegisterSmtToQueue,
+  apiSyncSmtFromSheet,
   apiTestGasSync,
   apiUpdateSettings,
   apiUpsertSmt,
 } from '../services/apiClient';
+import {
+  getGoogleWorkspaceAccessToken,
+  initGoogleWorkspaceAuth,
+  signInWithGoogleWorkspace,
+  signOutGoogleWorkspace,
+} from '../services/googleWorkspaceAuth';
+import { extractSpreadsheetId } from '../utils/photoUrl';
 import { formatIdr } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
 
@@ -68,7 +81,37 @@ export function AdminConsole({
   const [gasSecret, setGasSecret] = useState('');
   const [gasCopied, setGasCopied] = useState(false);
   const [lastGasSync, setLastGasSync] = useState<string | null>(null);
+  const [sheetUrl, setSheetUrl] = useState(
+    'https://docs.google.com/spreadsheets/d/1xBeKFihVIBn1n1dhrirKCg_Kn0cyCnpc8LbupFUy46E/edit',
+  );
+  const [lastSheetSyncInfo, setLastSheetSyncInfo] = useState<string | null>(null);
+  const [googleUser, setGoogleUser] = useState<FirebaseUser | null>(null);
+  const [googleToken, setGoogleToken] = useState<string | null>(() => getGoogleWorkspaceAccessToken());
+  const [confirmPushOpen, setConfirmPushOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = initGoogleWorkspaceAuth(
+      (user, token) => {
+        setGoogleUser(user);
+        setGoogleToken(token);
+      },
+      () => {
+        setGoogleUser(null);
+        setGoogleToken(null);
+      },
+    );
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (authUser.role !== 'ADMIN') return;
+    apiGetSheetsInfo()
+      .then((info) => {
+        if (info.spreadsheetUrl) setSheetUrl(info.spreadsheetUrl);
+      })
+      .catch(() => {});
+  }, [authUser.role]);
 
   if (authUser.role !== 'ADMIN') {
     return (
@@ -258,6 +301,90 @@ export function AdminConsole({
       onNotify('success', 'Koneksi GAS terverifikasi dan snapshot berhasil disinkronkan ke Google Sheets!');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menghubungi endpoint GAS.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setBusy('GOOGLE_AUTH');
+    try {
+      const result = await signInWithGoogleWorkspace();
+      setGoogleUser(result.user);
+      setGoogleToken(result.accessToken);
+      onNotify(
+        'success',
+        `Terhubung ke Google Sheets & Drive sebagai ${result.user.email ?? result.user.displayName ?? 'Akun Google'}.`,
+      );
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error
+          ? `Login Google dibatalkan atau gagal: ${err.message}`
+          : 'Login Google gagal. Pastikan pop-up diizinkan.',
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    setBusy('GOOGLE_OUT');
+    try {
+      await signOutGoogleWorkspace();
+      setGoogleUser(null);
+      setGoogleToken(null);
+      onNotify('success', 'Koneksi akun Google Sheets & Drive diputuskan.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSyncSmtFromSheet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy('SHEET_PULL');
+    try {
+      const res = await apiSyncSmtFromSheet(
+        sheetUrl.trim() || undefined,
+        googleToken ?? getGoogleWorkspaceAccessToken() ?? undefined,
+      );
+      onSnapshotUpdate(res.snapshot);
+      setLastSheetSyncInfo(`${res.count} SMT berhasil ditarik (${res.source})`);
+      onNotify(
+        'success',
+        `Berhasil menarik ${res.count} profil SMT_MASTER (kolom A–F) dari Google Sheets via ${res.source}!`,
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal menarik data SMT_MASTER.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleConfirmedPushSnapshot = async () => {
+    const activeToken = googleToken ?? getGoogleWorkspaceAccessToken();
+    if (!activeToken) {
+      setConfirmPushOpen(false);
+      onNotify('error', 'Silakan Sign in with Google terlebih dahulu.');
+      return;
+    }
+    setBusy('SHEET_PUSH');
+    try {
+      const res = await apiPushSnapshotToSheet(sheetUrl.trim(), activeToken);
+      setConfirmPushOpen(false);
+      setLastSheetSyncInfo(
+        `${res.updatedTabs.length} tab berhasil diperbarui (${res.syncedAt.slice(11, 19)} WIB)`,
+      );
+      onNotify(
+        'success',
+        `Snapshot 7 tab berhasil dikirim ke Google Sheets (${res.spreadsheetId}).`,
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengirim snapshot ke Google Sheets.';
+      if (/401|expired|invalid|sign in/i.test(msg)) {
+        setGoogleToken(null);
+      }
+      onNotify('error', msg);
     } finally {
       setBusy(null);
     }
@@ -647,6 +774,116 @@ export function AdminConsole({
           </div>
         </div>
 
+        <div className="pt-3 border-t border-[#EADBBF]/12 space-y-4">
+          {/* Official-style Sign in with Google for direct Google Sheets & Drive API */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#16261B] border border-[#EADBBF]/16 px-4 py-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-xs font-bold text-[#EADBBF]">
+                {googleUser && googleToken
+                  ? `Akun Google Terhubung: ${googleUser.email ?? googleUser.displayName}`
+                  : 'Hubungkan Google Drive & Google Sheets'}
+              </div>
+              <p className="text-[11px] text-[#EADBBF]/65">
+                {googleUser && googleToken
+                  ? 'Akses baca/tulis langsung aktif selama sesi ini (token disimpan aman di memori).'
+                  : 'Masuk dengan akun Google agar Admin bisa membaca dan menulis langsung ke 7 tab Spreadsheet Anda.'}
+              </p>
+            </div>
+
+            {googleUser && googleToken ? (
+              <Button3D
+                variant="ghost"
+                size="sm"
+                loading={busy === 'GOOGLE_OUT'}
+                onClick={handleGoogleSignOut}
+                icon={<LogOut className="w-3.5 h-3.5" />}
+              >
+                Putuskan Google
+              </Button3D>
+            ) : (
+              <button
+                type="button"
+                disabled={busy === 'GOOGLE_AUTH'}
+                onClick={handleGoogleSignIn}
+                className="gsi-material-button inline-flex items-center gap-2.5 px-4 py-2 rounded-xl bg-white text-[#1f1f1f] border border-[#747775]/40 text-xs font-semibold shadow-sm hover:bg-[#f7f8f8] disabled:opacity-60 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 48 48"
+                  aria-hidden="true"
+                  className="shrink-0"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
+                <span>{busy === 'GOOGLE_AUTH' ? 'Menghubungkan...' : 'Sign in with Google'}</span>
+              </button>
+            )}
+          </div>
+
+          <form onSubmit={handleSyncSmtFromSheet} className="space-y-2.5">
+            <label htmlFor="google-sheet-url" className="block text-xs font-semibold text-[#EADBBF]/85">
+              Sinkronisasi Langsung Profil <span className="font-mono-tabular text-[#FF3B1A]">SMT_MASTER (Kolom A–F)</span> dari Google Sheets
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                id="google-sheet-url"
+                type="text"
+                value={sheetUrl}
+                onChange={(e) => setSheetUrl(e.target.value)}
+                placeholder="URL atau ID Google Sheets"
+                className="flex-1 px-3 py-2 rounded-xl bg-[#16261B] border border-[#EADBBF]/18 text-xs font-mono-tabular text-[#EADBBF] placeholder:text-[#EADBBF]/40"
+              />
+              <Button3D
+                type="submit"
+                variant="amber"
+                size="sm"
+                loading={busy === 'SHEET_PULL'}
+                icon={<RefreshCw className="w-3.5 h-3.5" />}
+              >
+                Tarik Data SMT_MASTER (A–F)
+              </Button3D>
+              <Button3D
+                type="button"
+                variant="emerald"
+                size="sm"
+                disabled={!googleToken}
+                loading={busy === 'SHEET_PUSH'}
+                onClick={() => setConfirmPushOpen(true)}
+                icon={<UploadCloud className="w-3.5 h-3.5" />}
+                title={
+                  googleToken
+                    ? 'Kirim seluruh snapshot 7 tab ke Google Sheets'
+                    : 'Klik Sign in with Google terlebih dahulu'
+                }
+              >
+                Kirim 7 Tab ke Sheets
+              </Button3D>
+            </div>
+            {lastSheetSyncInfo && (
+              <p className="text-xs font-mono-tabular text-[#EADBBF]">{lastSheetSyncInfo}</p>
+            )}
+            <p className="text-[11px] text-[#EADBBF]/65">
+              Struktur wajib kolom A sampai F: <span className="font-mono-tabular text-[#EADBBF]">Employee_ID · SMT_Name · Photo_URL · Active_Status · Role · Specialty</span>. Link Google Drive di kolom C otomatis dikonversi agar tampil tajam di kartu 3D.
+            </p>
+          </form>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-[#EADBBF]/12">
           <form onSubmit={handleTestGasSync} className="lg:col-span-7 space-y-3">
             <label htmlFor="gas-webapp-url" className="block text-xs font-semibold text-[#EADBBF]/80">
@@ -680,7 +917,7 @@ export function AdminConsole({
                 Uji &amp; Sinkronisasi GAS
               </Button3D>
               {lastGasSync && (
-                <span className="text-xs font-mono-tabular text-emerald-300">
+                <span className="text-xs font-mono-tabular text-[#EADBBF]">
                   Sinkronisasi terakhir sukses: {lastGasSync}
                 </span>
               )}
@@ -736,6 +973,57 @@ export function AdminConsole({
           </table>
         </div>
       </div>
+
+      {/* Explicit Confirmation Dialog Before Overwriting User's Google Sheet */}
+      {confirmPushOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-push-sheet-title"
+        >
+          <div className="w-full max-w-md rounded-3xl glass-sidebar p-6 shadow-2xl space-y-4">
+            <h2 id="confirm-push-sheet-title" className="text-lg font-bold text-[#EADBBF]">
+              Konfirmasi Perbarui Google Sheets
+            </h2>
+            <p className="text-xs text-[#EADBBF]/85 leading-relaxed">
+              Tindakan ini akan <span className="text-[#FF3B1A] font-semibold">memperbarui &amp; menimpa isi 7 tab</span> pada Spreadsheet ID{' '}
+              <span className="font-mono-tabular text-[#EADBBF]">
+                {extractSpreadsheetId(sheetUrl) || '—'}
+              </span>{' '}
+              dengan data operasional terbaru dari BUDDY QUEUE:
+            </p>
+            <ul className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-tabular text-[#EADBBF]/90 bg-[#16261B] rounded-xl p-3 border border-[#EADBBF]/15">
+              <li>• SMT_MASTER (A–F)</li>
+              <li>• DAILY_QUEUE</li>
+              <li>• BUDDY_SESSIONS</li>
+              <li>• TRANSACTIONS</li>
+              <li>• DAILY_REPORT</li>
+              <li>• SYSTEM_SETTINGS</li>
+              <li>• AUDIT_LOG</li>
+            </ul>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <Button3D
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmPushOpen(false)}
+                disabled={busy === 'SHEET_PUSH'}
+              >
+                Batal
+              </Button3D>
+              <Button3D
+                variant="crimson"
+                size="sm"
+                loading={busy === 'SHEET_PUSH'}
+                onClick={handleConfirmedPushSnapshot}
+                icon={<UploadCloud className="w-3.5 h-3.5" />}
+              >
+                Konfirmasi Kirim
+              </Button3D>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

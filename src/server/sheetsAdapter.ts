@@ -2,7 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createInitialDatabase, evaluateClosingAndRollover } from '../shared/queueLogic';
-import type { BuddyQueueDatabase } from '../types/buddyQueue';
+import type { BuddyQueueDatabase, SmtMasterRecord } from '../types/buddyQueue';
+import { extractSpreadsheetId, normalizePhotoUrl } from '../utils/photoUrl';
+
+export const DEFAULT_SPREADSHEET_ID = '1xBeKFihVIBn1n1dhrirKCg_Kn0cyCnpc8LbupFUy46E';
 
 export interface AuthCredentialsStore {
   adminPasscodeHash: string | null;
@@ -18,10 +21,7 @@ const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCT
 const DATA_DIR = IS_SERVERLESS ? '/tmp/buddy-queue-data' : path.resolve(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'buddy-queue-db.json');
 
-// In-memory warm fallback in case filesystem persistence is temporarily unavailable
 let memoryEnvelopeFallback: PersistedEnvelope | null = null;
-
-// Process-level serialization lock for safe concurrent writes + Google Sheets/GAS syncing
 let mutexChain: Promise<unknown> = Promise.resolve();
 
 export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -31,6 +31,14 @@ export function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return task;
+}
+
+export function getConfiguredSpreadsheetId(): string {
+  const fromEnv = process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim();
+  if (fromEnv) {
+    return extractSpreadsheetId(fromEnv) || fromEnv;
+  }
+  return DEFAULT_SPREADSHEET_ID;
 }
 
 export function getPersistenceMode(): 'google_sheets' | 'gas_lockservice' | 'local_atomic_store' {
@@ -87,15 +95,205 @@ async function writeLocalEnvelope(envelope: PersistedEnvelope): Promise<void> {
   }
 }
 
-const SHEET_TABS: Record<string, string[]> = {
+export const SHEET_TABS: Record<string, string[]> = {
+  // Full Columns A–F: Employee_ID, SMT_Name, Photo_URL, Active_Status, Role, Specialty
   SMT_MASTER: ['Employee_ID', 'SMT_Name', 'Photo_URL', 'Active_Status', 'Role', 'Specialty'],
   DAILY_QUEUE: ['Date', 'Queue_ID', 'Employee_ID', 'SMT_Name', 'Queue_Number', 'Queue_Status', 'Created_At', 'Updated_At'],
-  BUDDY_SESSIONS: ['Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Entrance', 'Standby_Slot', 'Start_Time', 'End_Time', 'Duration', 'Session_Status', 'Transaction_Status'],
+  BUDDY_SESSIONS: ['Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Entrance', 'Standby_Slot', 'Start_Time', 'End_Time', 'Duration_Seconds', 'Session_Status', 'Transaction_Status'],
   TRANSACTIONS: ['Transaction_ID', 'Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Transaction_Value', 'Transaction_Time', 'Entrance'],
-  DAILY_REPORT: ['Date', 'Total_SMT', 'Total_Buddy', 'Successful_Transactions', 'No_Transactions', 'Total_Sales', 'Average_Duration', 'Closing_Time'],
+  DAILY_REPORT: ['Date', 'Total_SMT', 'Total_Buddy', 'Successful_Transactions', 'No_Transactions', 'Unfinished_Sessions', 'Total_Sales', 'Average_Duration_Seconds', 'Closing_Time', 'Report_Status'],
   SYSTEM_SETTINGS: ['Setting_Key', 'Setting_Value'],
   AUDIT_LOG: ['Timestamp', 'User', 'Action', 'Previous_Value', 'New_Value'],
 };
+
+/**
+ * Parses a CSV line supporting quoted fields and escaped double quotes.
+ */
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      out.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  out.push(current.trim());
+  return out;
+}
+
+/**
+ * Maps rows from SMT_MASTER (columns A to F) into typed SmtMasterRecord entries.
+ * Supports flexible casing/spacing for Active_Status and Role.
+ */
+export function parseSmtMasterRows(rows: string[][]): SmtMasterRecord[] {
+  const records: SmtMasterRecord[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const colA = (row[0] ?? '').trim(); // Employee_ID
+    const colB = (row[1] ?? '').trim(); // SMT_Name
+    const colC = (row[2] ?? '').trim(); // Photo_URL
+    const colD = (row[3] ?? '').trim().toUpperCase(); // Active_Status
+    const colE = (row[4] ?? '').trim().toUpperCase().replace(/\s+/g, '_'); // Role
+    const colF = (row[5] ?? '').trim(); // Specialty
+
+    if (!colA || !colB) continue;
+    // Skip header row
+    if (i === 0 && /employee[_\s]?id|id/i.test(colA) && /name|nama/i.test(colB)) {
+      continue;
+    }
+
+    const employeeId = colA.toUpperCase();
+    if (seen.has(employeeId)) continue;
+    seen.add(employeeId);
+
+    const activeStatus: SmtMasterRecord['activeStatus'] =
+      colD === 'INACTIVE' || colD === 'NONAKTIF' || colD === 'FALSE' || colD === 'OFF'
+        ? 'INACTIVE'
+        : 'ACTIVE';
+
+    const role: SmtMasterRecord['role'] =
+      colE === 'LEAD_SMT' || colE === 'LEAD'
+        ? 'LEAD_SMT'
+        : colE === 'SENIOR_SMT' || colE === 'SENIOR'
+          ? 'SENIOR_SMT'
+          : 'SMT';
+
+    records.push({
+      employeeId,
+      smtName: colB,
+      photoUrl: normalizePhotoUrl(colC),
+      activeStatus,
+      role,
+      specialty: colF || 'Sales Marketing Team',
+    });
+  }
+
+  return records;
+}
+
+/**
+ * Fetches live SMT_MASTER columns A:F directly from the configured Google Sheet.
+ * Tries (1) Service Account JWT if configured, (2) GAS READ_SMT_MASTER if configured,
+ * (3) Google Sheets gviz CSV endpoint (works when sheet is shared as Viewer).
+ */
+export async function pullSmtMasterFromGoogleSheet(
+  spreadsheetIdOverride?: string,
+  oauthBearerToken?: string,
+): Promise<{ ok: true; source: string; spreadsheetId: string; records: SmtMasterRecord[] } | { ok: false; error: string }> {
+  const spreadsheetId = extractSpreadsheetId(spreadsheetIdOverride || '') || getConfiguredSpreadsheetId();
+  if (!spreadsheetId) {
+    return { ok: false, error: 'Spreadsheet ID tidak valid.' };
+  }
+
+  // 1. User OAuth Bearer token (if Admin signed in with Google)
+  if (oauthBearerToken) {
+    try {
+      const encodedId = encodeURIComponent(spreadsheetId);
+      const data = await sheetsRestRequest<{ values?: string[][] }>(
+        oauthBearerToken,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:F200`,
+      );
+      const records = parseSmtMasterRows(data.values ?? []);
+      if (records.length > 0) {
+        return { ok: true, source: 'google_oauth', spreadsheetId, records };
+      }
+    } catch {
+      // Fall through to other configured adapters
+    }
+  }
+
+  // 2. Service Account JWT
+  const clientEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+  const rawPrivateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
+  if (clientEmail && rawPrivateKey) {
+    try {
+      const accessToken = await getGoogleSheetsAccessToken(clientEmail, rawPrivateKey.replace(/\\n/g, '\n'));
+      const encodedId = encodeURIComponent(spreadsheetId);
+      const data = await sheetsRestRequest<{ values?: string[][] }>(
+        accessToken,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:F200`,
+      );
+      const records = parseSmtMasterRows(data.values ?? []);
+      if (records.length > 0) {
+        return { ok: true, source: 'service_account', spreadsheetId, records };
+      }
+    } catch {
+      // Fall through to CSV gviz
+    }
+  }
+
+  // 3. Google Apps Script READ_SMT_MASTER
+  const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
+  if (gasUrl) {
+    try {
+      const resp = await fetch(gasUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'READ_SMT_MASTER',
+          secret: process.env.GAS_SHARED_SECRET ?? '',
+        }),
+      });
+      if (resp.ok) {
+        const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; rows?: string[][] };
+        if (json.ok && Array.isArray(json.rows)) {
+          const records = parseSmtMasterRows(json.rows);
+          if (records.length > 0) {
+            return { ok: true, source: 'gas_lockservice', spreadsheetId, records };
+          }
+        }
+      }
+    } catch {
+      // Fall through to CSV gviz
+    }
+  }
+
+  // 4. Google Sheets gviz CSV (columns A:F)
+  for (const sheetTab of ['SMT_MASTER', 'SMT MASTER']) {
+    try {
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&range=A1:F200`;
+      const resp = await fetch(url, { redirect: 'follow' });
+      if (!resp.ok) continue;
+      const csvText = await resp.text();
+      if (!csvText.trim() || csvText.trim().startsWith('<!DOCTYPE')) continue;
+      const lines = csvText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const rows = lines.map(parseCsvLine);
+      const records = parseSmtMasterRows(rows);
+      if (records.length > 0) {
+        return { ok: true, source: 'google_sheets_csv', spreadsheetId, records };
+      }
+    } catch {
+      // Try next tab name
+    }
+  }
+
+  return {
+    ok: false,
+    error: 'Gagal membaca sheet SMT_MASTER (kolom A–F). Pastikan tab bernama SMT_MASTER dan Spreadsheet dapat diakses.',
+  };
+}
 
 let cachedGoogleToken: { token: string; expiresAtMs: number } | null = null;
 
@@ -174,7 +372,7 @@ async function sheetsRestRequest<T>(
 }
 
 async function syncToGoogleSheets(db: BuddyQueueDatabase): Promise<void> {
-  const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim();
+  const spreadsheetId = getConfiguredSpreadsheetId();
   const clientEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
   const rawPrivateKey = process.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
 
@@ -182,10 +380,30 @@ async function syncToGoogleSheets(db: BuddyQueueDatabase): Promise<void> {
 
   const privateKey = rawPrivateKey.replace(/\\n/g, '\n');
   const accessToken = await getGoogleSheetsAccessToken(clientEmail, privateKey);
+  await syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId);
+}
+
+export async function pushSnapshotWithOAuthToken(
+  db: BuddyQueueDatabase,
+  oauthBearerToken: string,
+  spreadsheetUrlOrId?: string,
+): Promise<{ spreadsheetId: string; updatedTabs: string[] }> {
+  const spreadsheetId = extractSpreadsheetId(spreadsheetUrlOrId || '') || getConfiguredSpreadsheetId();
+  if (!spreadsheetId) {
+    throw new Error('Spreadsheet ID tidak valid.');
+  }
+  await syncToGoogleSheetsWithToken(db, oauthBearerToken, spreadsheetId);
+  return { spreadsheetId, updatedTabs: Object.keys(SHEET_TABS) };
+}
+
+async function syncToGoogleSheetsWithToken(
+  db: BuddyQueueDatabase,
+  accessToken: string,
+  spreadsheetId: string,
+): Promise<void> {
   const encodedId = encodeURIComponent(spreadsheetId);
   const baseUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}`;
 
-  // Ensure worksheets exist
   const meta = await sheetsRestRequest<{ sheets?: Array<{ properties?: { title?: string } }> }>(
     accessToken,
     `${baseUrl}?fields=sheets.properties.title`,
@@ -205,10 +423,17 @@ async function syncToGoogleSheets(db: BuddyQueueDatabase): Promise<void> {
 
   const dataUpdates: Array<{ range: string; values: Array<Array<string | number>> }> = [
     {
-      range: 'SMT_MASTER!A1',
+      range: 'SMT_MASTER!A1:F200',
       values: [
         SHEET_TABS.SMT_MASTER,
-        ...db.smtMaster.map((s) => [s.employeeId, s.smtName, s.photoUrl || '', s.activeStatus, s.role, s.specialty || '']),
+        ...db.smtMaster.map((s) => [
+          s.employeeId,
+          s.smtName,
+          s.photoUrl || '',
+          s.activeStatus,
+          s.role,
+          s.specialty || '',
+        ]),
       ],
     },
     {
@@ -272,9 +497,11 @@ async function syncToGoogleSheets(db: BuddyQueueDatabase): Promise<void> {
           r.totalBuddy,
           r.successfulTransactions,
           r.noTransactions,
+          r.unfinishedSessions,
           r.totalSales,
           r.averageDurationSeconds,
           r.closingTime,
+          r.reportStatus,
         ]),
       ],
     },

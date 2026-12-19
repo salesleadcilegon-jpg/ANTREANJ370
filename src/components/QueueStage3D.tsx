@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { StandbySlotCode } from '../types/buddyQueue';
+import { normalizePhotoUrl } from '../utils/photoUrl';
 
 export interface Card3DSmtData {
   employeeId: string;
@@ -203,8 +204,20 @@ export function QueueStage3D({
     scene.fog = new THREE.FogExp2(0x16261b, 0.036);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 80);
-    camera.position.set(0, 2.05, 10.1);
-    camera.lookAt(0, 1.38, 0);
+    const applyCameraForViewport = (w: number, h: number) => {
+      const aspect = w / Math.max(1, h);
+      camera.aspect = aspect;
+      if (aspect < 0.85) {
+        // Portrait mobile: pull slightly back and nudge focus higher so cards stay framed beneath top bar
+        camera.position.set(0, 2.35, 12.8);
+        camera.lookAt(0, 1.55, 0);
+      } else {
+        camera.position.set(0, 2.05, 10.1);
+        camera.lookAt(0, 1.38, 0);
+      }
+      camera.updateProjectionMatrix();
+    };
+    applyCameraForViewport(width, height);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
@@ -411,18 +424,19 @@ export function QueueStage3D({
         group.add(rim, body, faceMesh);
         carouselGroup.add(group);
 
-        const cached = card.photoUrl ? globalPhotoCache.get(card.photoUrl) ?? null : null;
+        const resolvedPhoto = normalizePhotoUrl(card.photoUrl);
+        const cached = resolvedPhoto ? globalPhotoCache.get(resolvedPhoto) ?? null : null;
         const readyCached = cached && cached.complete && cached.naturalWidth > 0 ? cached : null;
         paintCardTexture(texCanvas, card, readyCached, card.employeeId === selId);
         tex.needsUpdate = true;
 
-        if (card.photoUrl && !readyCached) {
+        if (resolvedPhoto && !readyCached) {
           let img = cached;
           if (!img) {
             img = new Image();
             img.crossOrigin = 'anonymous';
-            globalPhotoCache.set(card.photoUrl, img);
-            img.src = card.photoUrl;
+            globalPhotoCache.set(resolvedPhoto, img);
+            img.src = resolvedPhoto;
           }
           const loadedImg = img;
           const handleImgLoad = () => {
@@ -604,8 +618,7 @@ export function QueueStage3D({
       if (!container || disposed) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      applyCameraForViewport(w, h);
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);

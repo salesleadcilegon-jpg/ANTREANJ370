@@ -1,12 +1,35 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  BarChart3,
+  FileSpreadsheet,
+  Lock,
+  MonitorPlay,
+  Repeat2,
+  Sparkles,
+  Volume2,
+} from 'lucide-react';
+import type { PublicQueueSnapshot } from '../types/buddyQueue';
+import { calculateCrPercent } from '../utils/weeklyInsights';
+import { formatIdr } from '../utils/wibTime';
 import { Button3D } from './Button3D';
 
 interface ShowroomIntro3DProps {
+  snapshot?: PublicQueueSnapshot | null;
   onComplete: () => void;
+}
+
+const TEASER_DURATION_MS = 12000;
+
+interface RecapCardItem {
+  id: string;
+  tag: string;
+  title: string;
+  metric: string;
+  subtitle: string;
+  icon: typeof MonitorPlay;
 }
 
 function detectSoftwareGl(): boolean {
@@ -24,74 +47,116 @@ function detectSoftwareGl(): boolean {
   }
 }
 
-function createFasciaSignTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#182A1E';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.strokeStyle = '#EADBBF';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(14, 14, canvas.width - 28, canvas.height - 28);
-
-  ctx.fillStyle = '#EADBBF';
-  ctx.font = '700 64px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('INFORMA · CILEGON CENTER', canvas.width / 2, 102);
-
-  ctx.fillStyle = '#FF3B1A';
-  ctx.font = '700 32px "JetBrains Mono", monospace';
-  ctx.fillText('BUDDY QUEUE SHOWROOM', canvas.width / 2, 174);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+function formatSecondsMMSS(ms: number): string {
+  const sec = Math.min(12, Math.max(0, Math.floor(ms / 1000)));
+  return `00:${String(sec).padStart(2, '0')}`;
 }
 
-function createTerrazzoFloorTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#16261B';
-  ctx.fillRect(0, 0, 512, 512);
-
-  ctx.strokeStyle = 'rgba(234, 219, 191, 0.14)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i <= 512; i += 128) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
-    ctx.stroke();
-  }
-
-  for (let i = 0; i < 180; i++) {
-    const x = (i * 73) % 512;
-    const y = (i * 137) % 512;
-    ctx.fillStyle = i % 4 === 0 ? 'rgba(255, 59, 26, 0.08)' : 'rgba(234, 219, 191, 0.06)';
-    ctx.fillRect(x, y, 3, 3);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 8);
-  return tex;
-}
-
-export function ShowroomIntro3D({ onComplete }: ShowroomIntro3DProps) {
+export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const completedRef = useRef(false);
-  const [phase, setPhase] = useState<'lighting' | 'opening' | 'brand' | 'ready'>('lighting');
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [orbitAngle, setOrbitAngle] = useState(0);
+
+  const cards = useMemo<RecapCardItem[]>(() => {
+    const totalWaiting = snapshot?.waitingQueue.length ?? 8;
+    const activeCount = snapshot?.activeSessions.length ?? 0;
+    const totalSmt = snapshot?.smtMaster.filter((s) => s.activeStatus === 'ACTIVE').length ?? 8;
+    const firstSmt = snapshot?.waitingQueue[0]?.smtName ?? 'Rizky Pratama';
+
+    const completed = (snapshot?.allSessions ?? []).filter((s) => s.sessionStatus === 'COMPLETED');
+    const successCount = completed.filter((s) => s.transactionStatus === 'SUCCESS').length;
+    const failCount = completed.filter((s) => s.transactionStatus === 'NO_TRANSACTION').length;
+    const crPercent = calculateCrPercent(successCount, completed.length);
+    const totalSales = (snapshot?.allTransactions ?? []).reduce(
+      (sum, t) => sum + t.transactionValue,
+      0,
+    );
+
+    return [
+      {
+        id: 'fifo',
+        tag: 'MODUL 01 · ANTRIAN 3D',
+        title: 'Antrian FIFO 3D',
+        metric: `${totalWaiting} SMT`,
+        subtitle: `Giliran #1: ${firstSmt} · Kartu profil bergerak interaktif`,
+        icon: MonitorPlay,
+      },
+      {
+        id: 'rotation',
+        tag: 'MODUL 02 · ENTRANCE',
+        title: 'Rotasi Standby',
+        metric: `${activeCount} / 3 Slot`,
+        subtitle: 'Urutan L1-A → L1-B → L2-A · Floor 1 & Floor 2',
+        icon: Repeat2,
+      },
+      {
+        id: 'panel',
+        tag: 'MODUL 03 · KONTROL',
+        title: 'Panel SMT Pribadi',
+        metric: `${totalSmt} Akun`,
+        subtitle: 'Terkunci per Employee ID & PIN masing-masing user SMT',
+        icon: Lock,
+      },
+      {
+        id: 'dashboard',
+        tag: 'MODUL 04 · ANALITIK',
+        title: 'Dashboard & CR',
+        metric: `${crPercent}% CR`,
+        subtitle: `${successCount} berhasil · ${failCount} gagal · ${formatIdr(totalSales)}`,
+        icon: BarChart3,
+      },
+      {
+        id: 'insight',
+        tag: 'MODUL 05 · WEEKLY',
+        title: 'Insight Mingguan',
+        metric: '7 Hari',
+        subtitle: 'Gaya bahasa santai berdasarkan karakteristik & CR tiap SMT',
+        icon: Sparkles,
+      },
+      {
+        id: 'voice-sheets',
+        tag: 'MODUL 06 · AUDIO & DATA',
+        title: 'Voice Bandara & Sheets',
+        metric: 'A–F Live',
+        subtitle: 'Pengumuman terminal Indonesia & sync SMT_MASTER A–F',
+        icon: Volume2,
+      },
+    ];
+  }, [snapshot]);
+
+  // Master 12-second timeline driver
+  useEffect(() => {
+    const start = performance.now();
+    let rafId = 0;
+
+    const step = () => {
+      const now = performance.now();
+      const elapsed = Math.min(TEASER_DURATION_MS, now - start);
+      const progress = elapsed / TEASER_DURATION_MS;
+
+      setElapsedMs(elapsed);
+      // Exactly 1 full graceful 360-degree orbital sweep over 12 seconds
+      setOrbitAngle(progress * Math.PI * 2);
+
+      if (elapsed >= TEASER_DURATION_MS) {
+        if (!completedRef.current) {
+          completedRef.current = true;
+          onCompleteRef.current();
+        }
+        return;
+      }
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Lightweight Three.js orbital rings & ambient particle backdrop (#233A2B / #EADBBF / #FF3B1A)
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -101,298 +166,125 @@ export function ShowroomIntro3D({ onComplete }: ShowroomIntro3DProps) {
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x111e15);
-    scene.fog = new THREE.FogExp2(0x111e15, 0.032);
+    scene.background = new THREE.Color(0x16261b);
+    scene.fog = new THREE.FogExp2(0x16261b, 0.04);
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 120);
-    camera.position.set(0, 2.2, 13.5);
-    camera.lookAt(0, 1.8, 0);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 80);
+    camera.position.set(0, 1.4, 11.5);
+    camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
-
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
-
-    const hemi = new THREE.HemisphereLight(0xeadbbf, 0x16261b, 0.5);
-    scene.add(hemi);
-
-    const keyLight = new THREE.DirectionalLight(0xeadbbf, 0.25);
-    keyLight.position.set(6, 10, 8);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.bias = -0.0005;
-    scene.add(keyLight);
-
-    const interiorWarmA = new THREE.PointLight(0xeadbbf, 0, 18, 1.6);
-    interiorWarmA.position.set(-3, 4.2, -3.5);
-    scene.add(interiorWarmA);
-
-    const interiorWarmB = new THREE.PointLight(0xff3b1a, 0, 16, 1.8);
-    interiorWarmB.position.set(3, 3.8, -5.5);
-    scene.add(interiorWarmB);
 
     const disposables: Array<{ dispose: () => void }> = [];
 
-    const floorTex = createTerrazzoFloorTexture();
-    floorTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    disposables.push(floorTex);
+    const ringGroup = new THREE.Group();
+    scene.add(ringGroup);
 
-    const floorGeo = new THREE.PlaneGeometry(40, 40);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: floorTex,
-      roughness: 0.28,
-      metalness: 0.14,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    scene.add(floor);
-    disposables.push(floorGeo, floorMat);
+    const ringSpecs = [
+      { radius: 4.1, tube: 0.025, color: 0xeadbbf, opacity: 0.34, rx: Math.PI / 2.25, ry: 0.18 },
+      { radius: 5.3, tube: 0.022, color: 0xff3b1a, opacity: 0.55, rx: Math.PI / 2.05, ry: -0.22 },
+      { radius: 6.4, tube: 0.018, color: 0xeadbbf, opacity: 0.18, rx: Math.PI / 1.85, ry: 0.1 },
+    ];
 
-    const runnerGeo = new THREE.BoxGeometry(3.4, 0.02, 18);
-    const runnerMat = new THREE.MeshStandardMaterial({
-      color: 0x233a2b,
-      roughness: 0.72,
-      metalness: 0.1,
-    });
-    const runner = new THREE.Mesh(runnerGeo, runnerMat);
-    runner.position.set(0, 0.012, 0);
-    scene.add(runner);
-    disposables.push(runnerGeo, runnerMat);
-
-    const bronzeMat = new THREE.MeshPhysicalMaterial({
-      color: 0xeadbbf,
-      metalness: 0.85,
-      roughness: 0.24,
-      clearcoat: 0.4,
-    });
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x1d3124,
-      roughness: 0.75,
-      metalness: 0.12,
-    });
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xeadbbf,
-      metalness: 0.05,
-      roughness: 0.08,
-      transparent: true,
-      opacity: isSoftwareGl ? 0.3 : 0.38,
-      transmission: isSoftwareGl ? 0 : 0.75,
-      ior: 1.5,
-      depthWrite: false,
-    });
-    disposables.push(bronzeMat, wallMat, glassMat);
-
-    const sideWallGeo = new THREE.BoxGeometry(8, 5.2, 0.5);
-    const leftWall = new THREE.Mesh(sideWallGeo, wallMat);
-    leftWall.position.set(-6.4, 2.6, 2);
-    const rightWall = new THREE.Mesh(sideWallGeo, wallMat);
-    rightWall.position.set(6.4, 2.6, 2);
-    scene.add(leftWall, rightWall);
-    disposables.push(sideWallGeo);
-
-    const headerGeo = new THREE.BoxGeometry(20.8, 1.4, 0.65);
-    const headerMesh = new THREE.Mesh(headerGeo, wallMat);
-    headerMesh.position.set(0, 4.7, 2);
-    scene.add(headerMesh);
-
-    const signTex = createFasciaSignTexture();
-    signTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    const signGeo = new THREE.PlaneGeometry(7.2, 1.35);
-    const signMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: signTex,
-      emissive: 0xeadbbf,
-      emissiveMap: signTex,
-      emissiveIntensity: 0.35,
-      roughness: 0.3,
-    });
-    const signMesh = new THREE.Mesh(signGeo, signMat);
-    signMesh.position.set(0, 4.7, 2.34);
-    scene.add(signMesh);
-    disposables.push(headerGeo, signTex, signGeo, signMat);
-
-    const createDoorLeaf = (side: -1 | 1) => {
-      const group = new THREE.Group();
-      const glassGeo = new THREE.BoxGeometry(2.35, 3.85, 0.06);
-      const glass = new THREE.Mesh(glassGeo, glassMat);
-      glass.position.set(0, 1.95, 0);
-
-      const frameVGeo = new THREE.BoxGeometry(0.1, 3.95, 0.12);
-      const outerFrame = new THREE.Mesh(frameVGeo, bronzeMat);
-      outerFrame.position.set(side * 1.18, 1.98, 0);
-      const innerFrame = new THREE.Mesh(frameVGeo, bronzeMat);
-      innerFrame.position.set(-side * 1.18, 1.98, 0);
-
-      const handleGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.9, 12);
-      const handle = new THREE.Mesh(handleGeo, bronzeMat);
-      handle.position.set(-side * 0.95, 1.5, 0.09);
-
-      group.add(glass, outerFrame, innerFrame, handle);
-      disposables.push(glassGeo, frameVGeo, handleGeo);
-      return group;
-    };
-
-    const leftDoor = createDoorLeaf(-1);
-    leftDoor.position.set(-1.2, 0, 2);
-    const rightDoor = createDoorLeaf(1);
-    rightDoor.position.set(1.2, 0, 2);
-    scene.add(leftDoor, rightDoor);
-
-    const sofaGroup = new THREE.Group();
-    const fabricMat = new THREE.MeshStandardMaterial({ color: 0xeadbbf, roughness: 0.85, metalness: 0.05 });
-    const cushionMat = new THREE.MeshStandardMaterial({ color: 0xff3b1a, roughness: 0.78, metalness: 0.05 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1c, roughness: 0.55, metalness: 0.08 });
-    const brassMat = new THREE.MeshPhysicalMaterial({ color: 0xeadbbf, metalness: 0.9, roughness: 0.2 });
-    disposables.push(fabricMat, cushionMat, woodMat, brassMat);
-
-    const sofaBaseGeo = new THREE.BoxGeometry(3.8, 0.35, 1.4);
-    const sofaBase = new THREE.Mesh(sofaBaseGeo, woodMat);
-    sofaBase.position.set(0, 0.35, 0);
-    const sofaSeatGeo = new THREE.BoxGeometry(3.6, 0.35, 1.25);
-    const sofaSeat = new THREE.Mesh(sofaSeatGeo, fabricMat);
-    sofaSeat.position.set(0, 0.65, 0.05);
-    const sofaBackGeo = new THREE.BoxGeometry(3.6, 0.8, 0.28);
-    const sofaBack = new THREE.Mesh(sofaBackGeo, fabricMat);
-    sofaBack.position.set(0, 1.05, -0.45);
-    const pillowGeo = new THREE.BoxGeometry(0.55, 0.45, 0.2);
-    const pillowL = new THREE.Mesh(pillowGeo, cushionMat);
-    pillowL.position.set(-1.1, 0.95, -0.18);
-    pillowL.rotation.z = 0.14;
-    const pillowR = new THREE.Mesh(pillowGeo, cushionMat);
-    pillowR.position.set(1.1, 0.95, -0.18);
-    pillowR.rotation.z = -0.14;
-
-    const legGeo = new THREE.CylinderGeometry(0.04, 0.025, 0.2, 10);
-    for (const lx of [-1.7, 1.7]) {
-      for (const lz of [-0.55, 0.55]) {
-        const leg = new THREE.Mesh(legGeo, brassMat);
-        leg.position.set(lx, 0.1, lz);
-        sofaGroup.add(leg);
-      }
+    for (const spec of ringSpecs) {
+      const geo = new THREE.TorusGeometry(spec.radius, spec.tube, 10, 88);
+      const mat = new THREE.MeshBasicMaterial({
+        color: spec.color,
+        transparent: true,
+        opacity: spec.opacity,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = spec.rx;
+      mesh.rotation.y = spec.ry;
+      ringGroup.add(mesh);
+      disposables.push(geo, mat);
     }
-    sofaGroup.add(sofaBase, sofaSeat, sofaBack, pillowL, pillowR);
-    sofaGroup.position.set(-2.5, 0, -4.5);
-    sofaGroup.rotation.y = 0.42;
-    scene.add(sofaGroup);
-    disposables.push(sofaBaseGeo, sofaSeatGeo, sofaBackGeo, pillowGeo, legGeo);
 
-    const tableGroup = new THREE.Group();
-    const tableTopGeo = new THREE.CylinderGeometry(1.25, 1.25, 0.08, 28);
-    const tableTop = new THREE.Mesh(tableTopGeo, woodMat);
-    tableTop.position.set(0, 0.78, 0);
-    const tablePedestalGeo = new THREE.CylinderGeometry(0.18, 0.45, 0.76, 20);
-    const tablePedestal = new THREE.Mesh(tablePedestalGeo, brassMat);
-    tablePedestal.position.set(0, 0.38, 0);
-    const lampShadeGeo = new THREE.ConeGeometry(0.48, 0.35, 24, 1, true);
-    const lampShadeMat = new THREE.MeshStandardMaterial({
-      color: 0xff3b1a,
-      emissive: 0xff3b1a,
-      emissiveIntensity: 0.65,
-      roughness: 0.3,
-      side: THREE.DoubleSide,
+    // Subtle floating nodes around orbital rings
+    const nodeGeo = new THREE.SphereGeometry(0.085, 12, 12);
+    const creamNodeMat = new THREE.MeshBasicMaterial({ color: 0xeadbbf });
+    const vermilionNodeMat = new THREE.MeshBasicMaterial({ color: 0xff3b1a });
+    disposables.push(nodeGeo, creamNodeMat, vermilionNodeMat);
+
+    const particleCount = 120;
+    const positions = new Float32Array(particleCount * 3);
+    const colors = new Float32Array(particleCount * 3);
+    const cream = new THREE.Color(0xeadbbf);
+    const vermilion = new THREE.Color(0xff3b1a);
+    const pineLight = new THREE.Color(0x3a5f46);
+
+    for (let i = 0; i < particleCount; i++) {
+      const angle = (i / particleCount) * Math.PI * 2 * 3;
+      const dist = 3.2 + (i % 7) * 0.9;
+      positions[i * 3] = Math.cos(angle) * dist;
+      positions[i * 3 + 1] = ((i % 11) - 5) * 0.55;
+      positions[i * 3 + 2] = Math.sin(angle) * dist * 0.7;
+
+      const c = i % 5 === 0 ? vermilion : i % 3 === 0 ? cream : pineLight;
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    const ptGeo = new THREE.BufferGeometry();
+    ptGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    ptGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const ptMat = new THREE.PointsMaterial({
+      size: 0.09,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
     });
-    const lampShade = new THREE.Mesh(lampShadeGeo, lampShadeMat);
-    lampShade.position.set(0, 2.85, 0);
-    const lampCordGeo = new THREE.CylinderGeometry(0.015, 0.015, 2.0, 8);
-    const lampCord = new THREE.Mesh(lampCordGeo, bronzeMat);
-    lampCord.position.set(0, 3.85, 0);
+    const particles = new THREE.Points(ptGeo, ptMat);
+    scene.add(particles);
+    disposables.push(ptGeo, ptMat);
 
-    tableGroup.add(tableTop, tablePedestal, lampShade, lampCord);
-    tableGroup.position.set(2.4, 0, -4.8);
-    scene.add(tableGroup);
-    disposables.push(tableTopGeo, tablePedestalGeo, lampShadeGeo, lampShadeMat, lampCordGeo);
-
-    const backWallGeo = new THREE.BoxGeometry(18, 6, 0.4);
-    const backWall = new THREE.Mesh(backWallGeo, wallMat);
-    backWall.position.set(0, 3, -9.5);
-    scene.add(backWall);
-    disposables.push(backWallGeo);
+    const orbitNodes: THREE.Mesh[] = [];
+    for (let i = 0; i < 6; i++) {
+      const mesh = new THREE.Mesh(nodeGeo, i % 2 === 0 ? vermilionNodeMat : creamNodeMat);
+      scene.add(mesh);
+      orbitNodes.push(mesh);
+    }
 
     const startTime = performance.now();
-    const totalDuration = 4.2;
     let frameId = 0;
     let disposed = false;
-    let lastPhase = 'lighting';
 
-    function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed) return;
-        const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (status === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
-    }
-
-    function renderFrame() {
+    const render = () => {
       if (disposed) return;
-      const elapsed = (performance.now() - startTime) / 1000;
-      const t = Math.min(1, elapsed / totalDuration);
+      const t = (performance.now() - startTime) / 1000;
+      const progress = Math.min(1, t / 12);
 
-      const lightProgress = THREE.MathUtils.smoothstep(t, 0.0, 0.3);
-      keyLight.intensity = 0.25 + lightProgress * 1.4;
-      interiorWarmA.intensity = lightProgress * 3.8;
-      interiorWarmB.intensity = lightProgress * 2.6;
-      signMat.emissiveIntensity = 0.3 + lightProgress * 0.7;
+      ringGroup.rotation.y = t * 0.16;
+      ringGroup.rotation.z = Math.sin(t * 0.35) * 0.06;
+      particles.rotation.y = -t * 0.09;
 
-      const doorProgress = THREE.MathUtils.smoothstep(t, 0.22, 0.58);
-      leftDoor.position.x = -1.2 - doorProgress * 2.15;
-      rightDoor.position.x = 1.2 + doorProgress * 2.15;
-
-      const camProgress = THREE.MathUtils.smoothstep(t, 0.18, 0.88);
-      camera.position.z = THREE.MathUtils.lerp(13.5, 0.8, camProgress);
-      camera.position.y = THREE.MathUtils.lerp(2.2, 1.85, camProgress);
-      camera.lookAt(0, 1.75, -5.5);
-
-      if (t >= 0.88 && lastPhase !== 'ready') {
-        lastPhase = 'ready';
-        setPhase('ready');
-      } else if (t >= 0.52 && t < 0.88 && lastPhase !== 'brand') {
-        lastPhase = 'brand';
-        setPhase('brand');
-      } else if (t >= 0.22 && t < 0.52 && lastPhase !== 'opening') {
-        lastPhase = 'opening';
-        setPhase('opening');
+      for (let i = 0; i < orbitNodes.length; i++) {
+        const a = progress * Math.PI * 2 + (i / orbitNodes.length) * Math.PI * 2;
+        orbitNodes[i].position.set(
+          Math.cos(a) * 5.3,
+          Math.sin(a * 2) * 0.7,
+          Math.sin(a) * 2.2,
+        );
       }
 
       renderer.render(scene, camera);
 
-      if (t < 1) {
-        if (isSoftwareGl) {
-          afterDraw(renderFrame);
-        } else {
-          frameId = requestAnimationFrame(renderFrame);
-        }
-      } else if (!completedRef.current) {
-        completedRef.current = true;
-        window.setTimeout(() => {
-          if (!disposed) onComplete();
-        }, 800);
+      if (isSoftwareGl) {
+        frameId = window.setTimeout(render, 110);
+      } else {
+        frameId = requestAnimationFrame(render);
       }
-    }
+    };
 
-    renderFrame();
+    render();
 
     const handleResize = () => {
       if (!container || disposed) return;
@@ -417,55 +309,167 @@ export function ShowroomIntro3D({ onComplete }: ShowroomIntro3DProps) {
         container.removeChild(renderer.domElement);
       }
     };
-  }, [onComplete]);
+  }, []);
+
+  const progressPct = Math.min(100, (elapsedMs / TEASER_DURATION_MS) * 100);
+  const activeIdx = Math.min(cards.length - 1, Math.floor((elapsedMs / TEASER_DURATION_MS) * cards.length));
+  const spotlightCard = cards[activeIdx];
+  const SpotlightIcon = spotlightCard.icon;
 
   return (
     <div
       data-testid="showroom-intro-3d"
-      className="fixed inset-0 z-50 bg-[#111E15] overflow-hidden select-none"
+      className="fixed inset-0 z-50 bg-[#16261B] overflow-hidden select-none flex flex-col justify-between"
     >
-      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+      {/* Atmospheric 3-Color Background Gradient */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 teaser-backdrop"
+      />
 
-      <div className="relative z-10 flex items-center justify-between px-6 py-5">
-        <div className="text-xs font-mono-tabular tracking-widest text-[#EADBBF] uppercase">
-          Informa Cilegon Center Mall
+      {/* Three.js Orbital Rings & Particles */}
+      <div ref={mountRef} className="absolute inset-0 w-full h-full opacity-90" />
+
+      {/* Top Bar */}
+      <div className="relative z-20 flex items-center justify-between px-5 sm:px-8 py-5">
+        <div className="flex items-center gap-3">
+          <div className="w-2.5 h-2.5 rounded-full bg-[#FF3B1A] shadow-[0_0_12px_#FF3B1A]" />
+          <div className="text-xs font-mono-tabular tracking-[0.2em] text-[#EADBBF] uppercase">
+            Informa Cilegon Center Mall · Recap Teaser 12s
+          </div>
         </div>
+
         <Button3D
           variant="amber"
           size="sm"
           onClick={() => {
-            completedRef.current = true;
-            onComplete();
+            if (!completedRef.current) {
+              completedRef.current = true;
+              onComplete();
+            }
           }}
           icon={<ArrowRight className="w-3.5 h-3.5" />}
-          aria-label="Skip Intro"
+          aria-label="Skip Teaser"
         >
-          Skip Intro
+          Lewati Teaser
         </Button3D>
       </div>
 
-      <div className="relative z-10 h-[calc(100%-80px)] flex flex-col items-center justify-center px-6 text-center pointer-events-none">
+      {/* Center Orbit Stage */}
+      <div className="relative z-10 flex-1 flex items-center justify-center px-4 overflow-hidden">
+        {/* Core Title Hub */}
         <motion.div
-          initial={{ opacity: 0, y: 24, scale: 0.94 }}
-          animate={{
-            opacity: phase === 'brand' || phase === 'ready' ? 1 : 0,
-            y: phase === 'brand' || phase === 'ready' ? 0 : 24,
-            scale: phase === 'brand' || phase === 'ready' ? 1 : 0.94,
-          }}
-          transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-          className="px-8 py-7 rounded-3xl border border-[#EADBBF]/30 bg-[#16261B]/90 shadow-2xl max-w-2xl"
+          initial={{ opacity: 0, scale: 0.92 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.5 }}
+          className="relative z-40 text-center max-w-sm px-6 py-5 rounded-3xl bg-[#233A2B]/92 border border-[#EADBBF]/35 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.72)] backdrop-blur-md"
         >
-          <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.22em] text-[#FF3B1A] uppercase mb-3">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Smart Retail Service Management</span>
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular font-bold tracking-[0.2em] text-[#FF3B1A] uppercase mb-1.5">
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>BUDDY QUEUE RECAP</span>
           </div>
-          <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-[#EADBBF]">
-            BUDDY QUEUE
+          <h1 className="text-2xl sm:text-3xl font-display font-extrabold tracking-tight text-[#EADBBF]">
+            SMARTER QUEUE.
           </h1>
-          <p className="mt-3 text-base sm:text-xl font-semibold tracking-[0.18em] text-white">
-            SMARTER QUEUE. BETTER SERVICE.
+          <p className="text-xs sm:text-sm font-semibold tracking-[0.16em] text-[#FF3B1A] mt-0.5 uppercase">
+            {spotlightCard.title}
           </p>
+
+          {/* Compact mobile spotlight read-out */}
+          <div className="sm:hidden mt-3 pt-3 border-t border-[#EADBBF]/15 text-left">
+            <div className="flex items-center justify-between text-xs text-[#EADBBF]">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                <SpotlightIcon className="w-3.5 h-3.5 text-[#FF3B1A]" />
+                {spotlightCard.tag}
+              </span>
+              <span className="font-mono-tabular font-bold text-[#FF3B1A]">
+                {spotlightCard.metric}
+              </span>
+            </div>
+            <p className="text-[11px] text-[#EADBBF]/75 mt-1">{spotlightCard.subtitle}</p>
+          </div>
         </motion.div>
+
+        {/* 6 Orbiting Floating Tool Recap Cards (desktop / tablet orbital ellipse) */}
+        <div className="hidden sm:block pointer-events-none absolute inset-0">
+          {cards.map((card, idx) => {
+            const Icon = card.icon;
+            const angle = orbitAngle + (idx / cards.length) * Math.PI * 2;
+            const rxPct = 36;
+            const ryPct = 32;
+            const xPct = Math.max(12, Math.min(88, 50 + Math.cos(angle) * rxPct));
+            const yPct = Math.max(15, Math.min(85, 50 + Math.sin(angle) * ryPct));
+            // Depth factor: front when sin(angle) is near +1
+            const depth = (Math.sin(angle) + 1) / 2;
+            const scale = 0.84 + depth * 0.18;
+            const opacity = 0.72 + depth * 0.28;
+            const isSpotlight = idx === activeIdx;
+
+            return (
+              <div
+                key={card.id}
+                className="absolute w-52 -translate-x-1/2 -translate-y-1/2 transition-colors duration-200"
+                style={{
+                  left: `${xPct}%`,
+                  top: `${yPct}%`,
+                  transform: `translate(-50%, -50%) scale(${scale})`,
+                  opacity,
+                  zIndex: isSpotlight ? 32 : Math.round(depth * 18) + 1,
+                }}
+              >
+                <div
+                  className={`rounded-2xl p-3.5 backdrop-blur-md shadow-2xl border ${
+                    isSpotlight
+                      ? 'bg-[#233A2B]/96 border-[#FF3B1A] shadow-[0_18px_40px_-10px_rgba(255,59,26,0.45)]'
+                      : 'bg-[#1D3124]/92 border-[#EADBBF]/28'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-mono-tabular font-bold tracking-wider text-[#EADBBF]/85 uppercase truncate">
+                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSpotlight ? 'text-[#FF3B1A]' : 'text-[#EADBBF]'}`} />
+                      <span className="truncate">{card.tag}</span>
+                    </span>
+                  </div>
+                  <div className="text-lg font-mono-tabular font-extrabold text-[#FF3B1A]">
+                    {card.metric}
+                  </div>
+                  <div className="text-sm font-bold text-[#EADBBF] mt-0.5">{card.title}</div>
+                  <p className="text-[11px] text-[#EADBBF]/78 mt-1 leading-snug">{card.subtitle}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Bottom 12-Second Timeline Progress Bar */}
+      <div className="relative z-20 px-5 sm:px-8 pb-6 pt-3">
+        <div className="max-w-3xl mx-auto space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-mono-tabular text-[#EADBBF]/80">
+            <span className="font-semibold text-[#EADBBF]">
+              {activeIdx + 1} / {cards.length} · {spotlightCard.title}
+            </span>
+            <span>
+              {formatSecondsMMSS(elapsedMs)} / 00:12
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[#EADBBF]/15 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#FF3B1A]"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-1.5 pt-0.5">
+            {cards.map((c, idx) => (
+              <div
+                key={c.id}
+                className={`h-1 flex-1 rounded-full transition-colors ${
+                  idx <= activeIdx ? 'bg-[#EADBBF]' : 'bg-[#EADBBF]/18'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
       </div>
     </div>
   );

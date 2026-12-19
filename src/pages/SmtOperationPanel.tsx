@@ -453,7 +453,7 @@ export function SmtOperationPanel({
             </div>
             <div className="rounded-2xl glass-panel p-4">
               <div className="text-xs text-[#EADBBF]/65">Berhasil</div>
-              <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#5EC27D]">
+              <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
                 {personalTodaySuccess}
               </div>
             </div>

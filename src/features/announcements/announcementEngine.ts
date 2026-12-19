@@ -1,11 +1,14 @@
 import { apiSynthesizeVoiceOver } from '../../services/apiClient';
 
+export type VoiceStudioPersona = 'Zephyr' | 'Kore' | 'Puck';
+
 export interface AudioSettings {
   activated: boolean;
   announcementEnabled: boolean;
   bellEnabled: boolean;
   transitionSoundEnabled: boolean;
   volume: number; // 0 to 1
+  voicePersona: VoiceStudioPersona;
 }
 
 class AnnouncementAudioEngine {
@@ -224,19 +227,40 @@ class AnnouncementAudioEngine {
           this.activeVoiceSource = source;
 
           const voiceGain = ctx.createGain();
-          voiceGain.gain.setValueAtTime(Math.max(0.1, Math.min(1.25, volume * 1.05)), ctx.currentTime);
+          voiceGain.gain.setValueAtTime(Math.max(0.1, Math.min(1.3, volume * 1.08)), ctx.currentTime);
 
-          // Gentle terminal concourse ambiance (very light 90ms hall echo so it blends with station chime)
+          // Natural Indonesian airport PA broadcast EQ: gentle low-cut + warm chest + airy clarity
+          const highpass = ctx.createBiquadFilter();
+          highpass.type = 'highpass';
+          highpass.frequency.setValueAtTime(105, ctx.currentTime);
+          highpass.Q.setValueAtTime(0.7, ctx.currentTime);
+
+          const warmLowMid = ctx.createBiquadFilter();
+          warmLowMid.type = 'peaking';
+          warmLowMid.frequency.setValueAtTime(240, ctx.currentTime);
+          warmLowMid.Q.setValueAtTime(1.1, ctx.currentTime);
+          warmLowMid.gain.setValueAtTime(2.2, ctx.currentTime);
+
+          const presence = ctx.createBiquadFilter();
+          presence.type = 'peaking';
+          presence.frequency.setValueAtTime(3100, ctx.currentTime);
+          presence.Q.setValueAtTime(1.2, ctx.currentTime);
+          presence.gain.setValueAtTime(1.8, ctx.currentTime);
+
+          // Subtle terminal concourse ambiance (light 85ms echo so voice blends naturally with the chime)
           const hallDelay = ctx.createDelay(0.5);
-          hallDelay.delayTime.setValueAtTime(0.095, ctx.currentTime);
+          hallDelay.delayTime.setValueAtTime(0.085, ctx.currentTime);
           const hallFilter = ctx.createBiquadFilter();
           hallFilter.type = 'bandpass';
-          hallFilter.frequency.setValueAtTime(1400, ctx.currentTime);
-          hallFilter.Q.setValueAtTime(0.9, ctx.currentTime);
+          hallFilter.frequency.setValueAtTime(1350, ctx.currentTime);
+          hallFilter.Q.setValueAtTime(0.85, ctx.currentTime);
           const hallGain = ctx.createGain();
-          hallGain.gain.setValueAtTime(0.11, ctx.currentTime);
+          hallGain.gain.setValueAtTime(0.085, ctx.currentTime);
 
-          source.connect(voiceGain);
+          source.connect(highpass);
+          highpass.connect(warmLowMid);
+          warmLowMid.connect(presence);
+          presence.connect(voiceGain);
           voiceGain.connect(ctx.destination);
 
           voiceGain.connect(hallDelay);
@@ -325,17 +349,19 @@ class AnnouncementAudioEngine {
     this.lastAnnouncedEventId = eventId;
 
     // Fetch/cache natural Voice Studio WAV in parallel while playing the station chime
+    const voicePersona: VoiceStudioPersona = settings.voicePersona || 'Zephyr';
+    const cacheKey = `${voicePersona}::${message}`;
     const studioPromise = (async (): Promise<string | null> => {
-      const cached = this.clientWavCache.get(message);
+      const cached = this.clientWavCache.get(cacheKey);
       if (cached) return cached;
       try {
-        const res = await apiSynthesizeVoiceOver(message, 'Kore');
+        const res = await apiSynthesizeVoiceOver(message, voicePersona);
         if (res.ok && res.audioBase64) {
           if (this.clientWavCache.size >= 40) {
             const first = this.clientWavCache.keys().next().value;
             if (first) this.clientWavCache.delete(first);
           }
-          this.clientWavCache.set(message, res.audioBase64);
+          this.clientWavCache.set(cacheKey, res.audioBase64);
           return res.audioBase64;
         }
       } catch {

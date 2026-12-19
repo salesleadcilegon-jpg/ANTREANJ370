@@ -59,6 +59,16 @@ function setupSpreadsheet() {
   }
 
   var settingsSheet = ss.getSheetByName('SYSTEM_SETTINGS');
+  var settingsFirstCell = settingsSheet.getLastRow() > 0 ? String(settingsSheet.getRange(1, 1).getValue()) : '';
+  if (settingsSheet.getLastRow() === 0 || settingsFirstCell.indexOf('Setting_Key') === -1) {
+    settingsSheet.clearContents();
+    settingsSheet.getRange(1, 1, 1, 2).setValues([SHEETS_SCHEMA.SYSTEM_SETTINGS]);
+    var sHeader = settingsSheet.getRange(1, 1, 1, 2);
+    sHeader.setBackground('#233A2B');
+    sHeader.setFontColor('#EADBBF');
+    sHeader.setFontWeight('bold');
+    settingsSheet.setFrozenRows(1);
+  }
   if (settingsSheet.getLastRow() <= 1) {
     var defaultSettings = [
       ['store_name', 'Informa Cilegon Center Mall'],
@@ -108,7 +118,14 @@ function ensureSheetsInitialized_(ss) {
     if (!sheet) {
       sheet = ss.insertSheet(name);
     }
-    if (sheet.getLastRow() === 0) {
+    var firstCell = sheet.getLastRow() > 0 ? String(sheet.getRange(1, 1).getValue()).trim() : '';
+    var expectedFirst = headers[0];
+    var isCorruptedSettingsHeader =
+      name === 'SYSTEM_SETTINGS' && firstCell !== '' && firstCell !== expectedFirst;
+    if (sheet.getLastRow() === 0 || isCorruptedSettingsHeader) {
+      if (isCorruptedSettingsHeader) {
+        sheet.insertRowBefore(1);
+      }
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       var headerRange = sheet.getRange(1, 1, 1, headers.length);
       headerRange.setBackground('#233A2B');
@@ -186,6 +203,23 @@ function doPost(e) {
     if (payload.action === 'INIT_SHEETS') {
       var initRes = setupSpreadsheet();
       return jsonResponse_(initRes);
+    }
+
+    if (payload.action === 'READ_SMT_MASTER') {
+      var smtSheet = ss.getSheetByName('SMT_MASTER');
+      var lastRow = smtSheet.getLastRow();
+      var values = lastRow > 0 ? smtSheet.getRange(1, 1, lastRow, 6).getValues() : [];
+      var rows = values.map(function (r) {
+        return [
+          String(r[0] || '').trim(),
+          String(r[1] || '').trim(),
+          String(r[2] || '').trim(),
+          String(r[3] || '').trim(),
+          String(r[4] || '').trim(),
+          String(r[5] || '').trim(),
+        ];
+      });
+      return jsonResponse_({ ok: true, rows: rows, spreadsheetUrl: ss.getUrl(), syncedAt: getWibNow_().isoWib });
     }
 
     if (payload.action === 'SYNC_SNAPSHOT') {

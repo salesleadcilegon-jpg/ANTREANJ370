@@ -12,6 +12,7 @@ import {
   LogIn,
   Menu,
   MonitorPlay,
+  RefreshCw,
   ShieldCheck,
   UserCheck,
   X,
@@ -39,6 +40,7 @@ export default function App() {
   const [showIntro, setShowIntro] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
+    if (params.get('teaser') === '1') return true;
     if (params.get('autostart') === '1') return false;
     return sessionStorage.getItem('buddy_queue_intro_seen') !== '1';
   });
@@ -62,6 +64,7 @@ export default function App() {
     bellEnabled: true,
     transitionSoundEnabled: true,
     volume: 0.85,
+    voicePersona: 'Zephyr',
   });
 
   const audioSettingsRef = useRef(audioSettings);
@@ -78,7 +81,10 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  const consecutiveFailuresRef = useRef(0);
+
   const handleSnapshotIncoming = useCallback((next: PublicQueueSnapshot) => {
+    consecutiveFailuresRef.current = 0;
     setSnapshot(next);
     setSyncError(null);
 
@@ -96,27 +102,34 @@ export default function App() {
     }
   }, []);
 
+  const loadSnapshotNow = useCallback(async () => {
+    try {
+      const snap = await fetchSnapshot();
+      handleSnapshotIncoming(snap);
+    } catch (err) {
+      consecutiveFailuresRef.current += 1;
+      // Avoid flashing error notification banners on a single transient polling hiccup
+      if (consecutiveFailuresRef.current >= 2) {
+        setSyncError(err instanceof Error ? err.message : 'Koneksi sinkronisasi terputus.');
+      }
+    }
+  }, [handleSnapshotIncoming]);
+
   useEffect(() => {
     let active = true;
-
-    const load = async () => {
-      try {
-        const snap = await fetchSnapshot();
-        if (active) handleSnapshotIncoming(snap);
-      } catch (err) {
-        if (active) {
-          setSyncError(err instanceof Error ? err.message : 'Koneksi sinkronisasi terputus.');
-        }
-      }
+    const poll = async () => {
+      if (!active) return;
+      await loadSnapshotNow();
     };
-
-    void load();
-    const interval = window.setInterval(load, 2500);
+    void poll();
+    const interval = window.setInterval(() => {
+      void poll();
+    }, 3000);
     return () => {
       active = false;
       window.clearInterval(interval);
     };
-  }, [handleSnapshotIncoming]);
+  }, [loadSnapshotNow]);
 
   const handleFinishIntro = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -141,7 +154,7 @@ export default function App() {
       className="min-h-screen bg-[#16261B] text-[#EADBBF] flex flex-col"
       data-state={snapshot?.settings.systemStatus ?? 'LOADING'}
     >
-      {showIntro && <ShowroomIntro3D onComplete={handleFinishIntro} />}
+      {showIntro && <ShowroomIntro3D snapshot={snapshot} onComplete={handleFinishIntro} />}
 
       {/* Desktop Floating Glassmorphism Left Sidebar */}
       <aside
@@ -295,12 +308,21 @@ export default function App() {
         )}
       </header>
 
-      {/* Sync Reconnect Notice */}
+      {/* Persistent Sync Reconnect Notice (only shown after 2 consecutive failures) */}
       {syncError && (
         <div
-          className={`bg-[#3B1711] border-b border-[#FF3B1A]/40 px-4 py-2 text-center text-xs text-[#EADBBF] ${desktopOffsetClass}`}
+          className={`bg-[#2E1610] border-b border-[#FF3B1A]/50 px-4 py-2 text-xs text-[#EADBBF] flex flex-wrap items-center justify-center gap-3 ${desktopOffsetClass}`}
+          role="alert"
         >
-          Menghubungkan ulang sinkronisasi server: {syncError}
+          <span>Menghubungkan ulang sinkronisasi server: {syncError}</span>
+          <button
+            type="button"
+            onClick={() => void loadSnapshotNow()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF3B1A] text-white font-bold cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" />
+            Coba Lagi
+          </button>
         </div>
       )}
 
@@ -322,6 +344,7 @@ export default function App() {
             snapshot={snapshot}
             audioSettings={audioSettings}
             onUpdateAudioSettings={handleUpdateAudio}
+            onReplayTeaser={() => setShowIntro(true)}
           />
         ) : activeView === 'smt' ? (
           <SmtOperationPanel

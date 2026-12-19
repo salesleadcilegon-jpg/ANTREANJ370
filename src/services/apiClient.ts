@@ -195,11 +195,59 @@ export async function apiNewOperationalDay(): Promise<PublicQueueSnapshot> {
 
 export async function apiSynthesizeVoiceOver(
   text: string,
-  voice: 'Kore' | 'Zephyr' | 'Puck' = 'Kore',
-): Promise<{ ok: boolean; audioBase64: string; mimeType: string; cached: boolean }> {
-  return apiFetch<{ ok: boolean; audioBase64: string; mimeType: string; cached: boolean }>('/api/tts', {
+  voice: 'Zephyr' | 'Kore' | 'Puck' = 'Zephyr',
+): Promise<{ ok: boolean; audioBase64: string; mimeType: string; cached: boolean; modelUsed?: string }> {
+  return apiFetch<{
+    ok: boolean;
+    audioBase64: string;
+    mimeType: string;
+    cached: boolean;
+    modelUsed?: string;
+  }>('/api/tts', {
     method: 'POST',
     body: JSON.stringify({ text, voice }),
+  });
+}
+
+export async function apiGetSheetsInfo(): Promise<{
+  ok: boolean;
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  persistenceMode: string;
+}> {
+  return apiFetch('/api/admin/sheets-info');
+}
+
+export async function apiSyncSmtFromSheet(
+  spreadsheetUrl?: string,
+  googleAccessToken?: string,
+): Promise<{
+  ok: boolean;
+  source: string;
+  spreadsheetId: string;
+  count: number;
+  snapshot: PublicQueueSnapshot;
+}> {
+  return apiFetch('/api/admin/sync-smt-from-sheet', {
+    method: 'POST',
+    headers: googleAccessToken ? { 'X-Google-Access-Token': googleAccessToken } : undefined,
+    body: JSON.stringify({ spreadsheetUrl, googleAccessToken }),
+  });
+}
+
+export async function apiPushSnapshotToSheet(
+  spreadsheetUrl: string,
+  googleAccessToken: string,
+): Promise<{
+  ok: boolean;
+  spreadsheetId: string;
+  updatedTabs: string[];
+  syncedAt: string;
+}> {
+  return apiFetch('/api/admin/push-snapshot-to-sheet', {
+    method: 'POST',
+    headers: { 'X-Google-Access-Token': googleAccessToken },
+    body: JSON.stringify({ spreadsheetUrl }),
   });
 }
 

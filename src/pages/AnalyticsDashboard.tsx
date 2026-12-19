@@ -24,7 +24,7 @@ interface AnalyticsDashboardProps {
   snapshot: PublicQueueSnapshot;
 }
 
-const CHART_COLORS = ['#FF3B1A', '#EADBBF', '#5EC27D', '#E5A95D', '#8FB89D', '#D97757'];
+const CHART_COLORS = ['#FF3B1A', '#EADBBF', '#C9B38C', '#B8341E', '#3A5E46', '#F2E8D5'];
 
 export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
   const availableDates = useMemo(() => {
@@ -197,7 +197,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
     const successCount = filteredSessions.filter((s) => s.transactionStatus === 'SUCCESS').length;
     const noTxCount = filteredSessions.filter((s) => s.transactionStatus === 'NO_TRANSACTION').length;
     return [
-      { name: 'Berhasil Transaksi', value: successCount, color: '#5EC27D' },
+      { name: 'Berhasil Transaksi', value: successCount, color: '#EADBBF' },
       { name: 'Gagal Transaksi', value: noTxCount, color: '#FF3B1A' },
     ];
   }, [filteredSessions]);
@@ -369,7 +369,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
 
         <div className="rounded-2xl glass-panel p-4">
           <div className="text-xs text-[#EADBBF]/65">Berhasil Transaksi</div>
-          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#5EC27D]">
+          <div className="mt-1 text-2xl font-mono-tabular font-bold text-[#EADBBF]">
             {kpis.successfulTransactions}
           </div>
           <div className="text-[11px] text-[#EADBBF]/55 mt-0.5">Closing dengan nota</div>
@@ -442,7 +442,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
             </div>
             <div className="rounded-xl bg-[#16261B] border border-[#EADBBF]/12 px-3 py-2 text-center">
               <div className="text-[11px] text-[#EADBBF]/60">Berhasil</div>
-              <div className="font-mono-tabular font-bold text-base text-[#5EC27D]">
+              <div className="font-mono-tabular font-bold text-base text-[#EADBBF]">
                 {weeklyInsights.successCount}
               </div>
             </div>
@@ -506,7 +506,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                   </div>
                   <div>
                     <span className="text-[#EADBBF]/55 block">Berhasil / Gagal</span>
-                    <span className="font-bold text-[#5EC27D]">{item.successCount}</span>
+                    <span className="font-bold text-[#EADBBF]">{item.successCount}</span>
                     <span className="text-[#EADBBF]/50"> / </span>
                     <span className="font-bold text-[#FF3B1A]">{item.failCount}</span>
                   </div>
@@ -705,7 +705,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                 <Bar
                   dataKey="avgDurationMin"
                   name="Rata-rata (Menit)"
-                  fill="#5EC27D"
+                  fill="#C9B38C"
                   radius={[6, 6, 0, 0]}
                   isAnimationActive={false}
                 />
@@ -770,10 +770,10 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                       <span
                         className={
                           s.transactionStatus === 'SUCCESS'
-                            ? 'text-[#5EC27D] font-semibold'
+                            ? 'text-[#EADBBF] font-bold'
                             : s.sessionStatus === 'ACTIVE'
-                              ? 'text-[#EADBBF] font-semibold'
-                              : 'text-[#FF3B1A]'
+                              ? 'text-[#EADBBF]/85 font-semibold'
+                              : 'text-[#FF3B1A] font-semibold'
                         }
                       >
                         {s.transactionStatus === 'SUCCESS'
@@ -831,7 +831,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
                       <td className="py-3 px-4 font-mono-tabular text-[#EADBBF]/80">
                         {r.totalBuddy}
                       </td>
-                      <td className="py-3 px-4 font-mono-tabular text-[#5EC27D]">
+                      <td className="py-3 px-4 font-mono-tabular font-bold text-[#EADBBF]">
                         {r.successfulTransactions}
                       </td>
                       <td className="py-3 px-4 font-mono-tabular text-[#FF3B1A]">

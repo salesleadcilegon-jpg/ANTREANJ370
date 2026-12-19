@@ -16,6 +16,7 @@ import {
   togglePauseSmt,
 } from '../shared/queueLogic';
 import type { PublicQueueSnapshot, SmtMasterRecord, StandbySlotConfig } from '../types/buddyQueue';
+import { normalizePhotoUrl } from '../utils/photoUrl';
 import { getWibParts, isPastClosingWib } from '../utils/wibTime';
 import {
   authenticateRoles,
@@ -27,11 +28,18 @@ import {
   verifyPasscodeHash,
   type AuthenticatedRequest,
 } from './auth';
-import { getPersistenceMode, mutateEnvelope, readEnvelope } from './sheetsAdapter';
+import {
+  getConfiguredSpreadsheetId,
+  getPersistenceMode,
+  mutateEnvelope,
+  pullSmtMasterFromGoogleSheet,
+  pushSnapshotWithOAuthToken,
+  readEnvelope,
+} from './sheetsAdapter';
 import { synthesizeVoiceStudioAnnouncement } from './ttsStudio';
 import { generateBuddyQueueXlsx } from './xlsxGenerator';
 
-const MAX_BODY_BYTES = 1024 * 1024; // 1 MB
+const MAX_BODY_BYTES = 1024 * 1024;
 
 async function readJsonBody(req: AuthenticatedRequest): Promise<Record<string, unknown>> {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
@@ -159,7 +167,6 @@ export function createApiHandler(): ApiRequestHandler {
       const parsedUrl = new URL(rawUrl, 'http://localhost');
       const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/';
 
-      // CORS / preflight safety
       if (method === 'OPTIONS') {
         res.statusCode = 204;
         res.end();
@@ -174,15 +181,16 @@ export function createApiHandler(): ApiRequestHandler {
           timezone: 'Asia/Jakarta',
           serverTimeWib: wib.isoWib,
           persistenceMode: getPersistenceMode(),
+          spreadsheetId: getConfiguredSpreadsheetId(),
         });
         return;
       }
 
-      // Natural Voice Studio TTS (Gemini 3.8 Flash Lite TTS -> WAV base64)
+      // Natural Voice Studio TTS
       if (method === 'POST' && pathname === '/api/tts') {
         const body = await readJsonBody(req);
         const text = typeof body.text === 'string' ? body.text : '';
-        const voice = typeof body.voice === 'string' ? body.voice : 'Kore';
+        const voice = typeof body.voice === 'string' ? body.voice : 'Zephyr';
         const result = await synthesizeVoiceStudioAnnouncement({ text, voice });
         if (!result.ok) {
           sendJson(res, result.status, { ok: false, error: result.error });
@@ -193,11 +201,12 @@ export function createApiHandler(): ApiRequestHandler {
           audioBase64: result.audioBase64,
           mimeType: result.mimeType,
           cached: result.cached,
+          modelUsed: result.modelUsed,
         });
         return;
       }
 
-      // Auth status & session inspection
+      // Auth status
       if (method === 'GET' && pathname === '/api/auth/status') {
         const env = await readEnvelope();
         const user = extractBearerUser(req);
@@ -260,7 +269,7 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Login for ADMIN, SMT, or DISPLAY
+      // Login
       if (method === 'POST' && pathname === '/api/auth/login') {
         const body = await readJsonBody(req);
         const role = body.role;
@@ -353,7 +362,7 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Public real-time state endpoint
+      // Public state
       if (method === 'GET' && pathname === '/api/state') {
         const env = await readEnvelope();
         const user = extractBearerUser(req);
@@ -362,7 +371,7 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Start Buddy Session (SEDANG BUDDY)
+      // Start Buddy Session
       if (method === 'POST' && pathname === '/api/buddy/start') {
         const authUser = authenticateRoles(req, res, 'SMT', 'ADMIN');
         if (!authUser) return;
@@ -375,7 +384,6 @@ export function createApiHandler(): ApiRequestHandler {
           sendJson(res, 400, { ok: false, error: 'Employee ID wajib diisi.' });
           return;
         }
-
         if (authUser.role === 'SMT' && authUser.employeeId !== employeeId) {
           sendJson(res, 403, {
             ok: false,
@@ -640,7 +648,7 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Admin: SMT Master upsert & PIN reset
+      // Admin: SMT Master upsert & PIN reset (Columns A–F)
       if (method === 'POST' && pathname === '/api/admin/smt') {
         const authUser = authenticateRoles(req, res, 'ADMIN');
         if (!authUser) return;
@@ -655,19 +663,18 @@ export function createApiHandler(): ApiRequestHandler {
 
         const out = await mutateEnvelope(async (env) => {
           const wib = getWibParts(new Date());
-          const existingIdx = env.db.smtMaster.findIndex(
-            (s) => s.employeeId === smtInput.employeeId,
-          );
+          const normalizedId = smtInput.employeeId!.trim().toUpperCase();
+          const existingIdx = env.db.smtMaster.findIndex((s) => s.employeeId === normalizedId);
           const record: SmtMasterRecord = {
-            employeeId: smtInput.employeeId!.trim(),
+            employeeId: normalizedId,
             smtName: smtInput.smtName!.trim(),
-            photoUrl: smtInput.photoUrl?.trim() ?? '',
+            photoUrl: normalizePhotoUrl(smtInput.photoUrl),
             activeStatus: smtInput.activeStatus === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
             role:
               smtInput.role === 'LEAD_SMT' || smtInput.role === 'SENIOR_SMT'
                 ? smtInput.role
                 : 'SMT',
-            specialty: smtInput.specialty?.trim() ?? 'Retail Sales Advisor',
+            specialty: smtInput.specialty?.trim() || 'Sales Marketing Team',
           };
 
           const prevText =
@@ -676,6 +683,14 @@ export function createApiHandler(): ApiRequestHandler {
             env.db.smtMaster[existingIdx] = record;
           } else {
             env.db.smtMaster.push(record);
+          }
+
+          // Update display name in active queue entries too so 3D cards stay in sync
+          for (const q of env.db.dailyQueue) {
+            if (q.employeeId === record.employeeId) {
+              q.smtName = record.smtName;
+              q.updatedAt = wib.isoWib;
+            }
           }
 
           if (resetPin.length >= 4) {
@@ -688,7 +703,7 @@ export function createApiHandler(): ApiRequestHandler {
             user: authUser.displayName ?? 'ADMIN',
             action: existingIdx >= 0 ? 'UPDATE_SMT_MASTER' : 'CREATE_SMT_MASTER',
             previousValue: prevText,
-            newValue: `${record.employeeId} (${record.smtName}, ${record.activeStatus})`,
+            newValue: `${record.employeeId} (${record.smtName}, ${record.activeStatus}, ${record.specialty})`,
           });
           env.db.stateVersion += 1;
 
@@ -697,6 +712,146 @@ export function createApiHandler(): ApiRequestHandler {
 
         const latest = await readEnvelope();
         sendJson(res, 200, { ok: true, smt: out, snapshot: buildPublicSnapshot(latest.db, true) });
+        return;
+      }
+
+      // Admin: Get linked Google Sheets metadata
+      if (method === 'GET' && pathname === '/api/admin/sheets-info') {
+        const authUser = authenticateRoles(req, res, 'ADMIN');
+        if (!authUser) return;
+        const spreadsheetId = getConfiguredSpreadsheetId();
+        sendJson(res, 200, {
+          ok: true,
+          spreadsheetId,
+          spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+          persistenceMode: getPersistenceMode(),
+        });
+        return;
+      }
+
+      // Admin: Pull live SMT_MASTER profiles (columns A to F) from Google Sheets
+      if (method === 'POST' && pathname === '/api/admin/sync-smt-from-sheet') {
+        const authUser = authenticateRoles(req, res, 'ADMIN');
+        if (!authUser) return;
+
+        const body = await readJsonBody(req);
+        const spreadsheetUrlOrId =
+          typeof body.spreadsheetUrl === 'string' ? body.spreadsheetUrl.trim() : '';
+        const googleAccessToken =
+          typeof body.googleAccessToken === 'string' ? body.googleAccessToken.trim() : undefined;
+
+        const pulled = await pullSmtMasterFromGoogleSheet(
+          spreadsheetUrlOrId || undefined,
+          googleAccessToken,
+        );
+        if (!pulled.ok) {
+          sendJson(res, 502, { ok: false, error: pulled.error });
+          return;
+        }
+
+        const out = await mutateEnvelope(async (env) => {
+          const wib = getWibParts(new Date());
+          const prevCount = env.db.smtMaster.length;
+          env.db.smtMaster = pulled.records;
+
+          const nameById = new Map(pulled.records.map((r) => [r.employeeId, r.smtName]));
+          const opDate = env.db.settings.operationalDate;
+
+          // Sync names for existing queue entries today
+          for (const q of env.db.dailyQueue) {
+            const updatedName = nameById.get(q.employeeId);
+            if (updatedName) {
+              q.smtName = updatedName;
+              q.updatedAt = wib.isoWib;
+            }
+          }
+
+          // Register any newly added ACTIVE SMT into the tail of today's queue if store is OPEN
+          if (env.db.settings.systemStatus === 'OPEN') {
+            const alreadyInQueueOrActive = new Set([
+              ...env.db.dailyQueue
+                .filter((q) => q.date === opDate && (q.queueStatus === 'WAITING' || q.queueStatus === 'PAUSED' || q.queueStatus === 'BUDDY'))
+                .map((q) => q.employeeId),
+              ...env.db.buddySessions
+                .filter((s) => s.date === opDate && s.sessionStatus === 'ACTIVE')
+                .map((s) => s.employeeId),
+            ]);
+            for (const rec of pulled.records) {
+              if (rec.activeStatus === 'ACTIVE' && !alreadyInQueueOrActive.has(rec.employeeId)) {
+                env.db = registerSmtToQueue(env.db, {
+                  employeeId: rec.employeeId,
+                  actor: 'GOOGLE_SHEETS_SYNC',
+                }).db;
+              }
+            }
+          }
+
+          env.db.auditLog.unshift({
+            id: `AUD-${Date.now()}`,
+            timestamp: wib.isoWib,
+            user: authUser.displayName ?? 'ADMIN',
+            action: 'SYNC_SMT_MASTER_A_TO_F',
+            previousValue: `${prevCount} SMT`,
+            newValue: `${pulled.records.length} SMT via ${pulled.source} (${pulled.spreadsheetId})`,
+          });
+          env.db.stateVersion += 1;
+
+          return { envelope: env, changed: true, result: env.db };
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          source: pulled.source,
+          spreadsheetId: pulled.spreadsheetId,
+          count: pulled.records.length,
+          snapshot: buildPublicSnapshot(out, true),
+        });
+        return;
+      }
+
+      // Admin: Push live 7-sheet snapshot to Google Sheets via client-supplied OAuth token
+      if (method === 'POST' && pathname === '/api/admin/push-snapshot-to-sheet') {
+        const authUser = authenticateRoles(req, res, 'ADMIN');
+        if (!authUser) return;
+
+        const body = await readJsonBody(req);
+        const spreadsheetUrlOrId =
+          typeof body.spreadsheetUrl === 'string' ? body.spreadsheetUrl.trim() : '';
+        const tokenFromHeader = req.headers['x-google-access-token'];
+        const googleAccessToken = (
+          typeof tokenFromHeader === 'string'
+            ? tokenFromHeader
+            : typeof body.googleAccessToken === 'string'
+              ? body.googleAccessToken
+              : ''
+        ).trim();
+
+        if (!googleAccessToken) {
+          sendJson(res, 401, {
+            ok: false,
+            error: 'Silakan Sign in with Google terlebih dahulu untuk menulis ke Google Sheets.',
+          });
+          return;
+        }
+
+        try {
+          const env = await readEnvelope();
+          const result = await pushSnapshotWithOAuthToken(
+            env.db,
+            googleAccessToken,
+            spreadsheetUrlOrId || undefined,
+          );
+          sendJson(res, 200, {
+            ok: true,
+            spreadsheetId: result.spreadsheetId,
+            updatedTabs: result.updatedTabs,
+            syncedAt: getWibParts(new Date()).isoWib,
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Gagal mengirim snapshot ke Google Sheets.';
+          const isAuthErr = /401|403|invalid|expired/i.test(msg);
+          sendJson(res, isAuthErr ? 401 : 502, { ok: false, error: msg });
+        }
         return;
       }
 
@@ -833,7 +988,7 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Admin: Test & Sync a deployed Google Apps Script Web App URL (SSRF-locked to script.google.com)
+      // Admin: Test & Sync a deployed Google Apps Script Web App URL (SSRF-locked)
       if (method === 'POST' && pathname === '/api/admin/test-gas') {
         const authUser = authenticateRoles(req, res, 'ADMIN');
         if (!authUser) return;

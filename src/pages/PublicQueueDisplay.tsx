@@ -7,12 +7,17 @@ import {
   Minimize2,
   Move3d,
   Play,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type { PublicQueueSnapshot, StandbySlotCode } from '../types/buddyQueue';
 import { ROTATION_ORDER } from '../shared/queueLogic';
-import { announcementEngine, type AudioSettings } from '../features/announcements/announcementEngine';
+import {
+  announcementEngine,
+  type AudioSettings,
+  type VoiceStudioPersona,
+} from '../features/announcements/announcementEngine';
 import { formatDurationSeconds, getWibParts } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
 import { QueueStage3D, type Card3DSmtData } from '../components/QueueStage3D';
@@ -22,12 +27,14 @@ interface PublicQueueDisplayProps {
   snapshot: PublicQueueSnapshot;
   audioSettings: AudioSettings;
   onUpdateAudioSettings: (next: Partial<AudioSettings>) => void;
+  onReplayTeaser: () => void;
 }
 
 export function PublicQueueDisplay({
   snapshot,
   audioSettings,
   onUpdateAudioSettings,
+  onReplayTeaser,
 }: PublicQueueDisplayProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [testingAudio, setTestingAudio] = useState(false);
@@ -173,19 +180,19 @@ export function PublicQueueDisplay({
           </div>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2.5">
+        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto max-w-full pb-1 sm:pb-0 sm:flex-wrap">
           {!audioSettings.activated ? (
             <Button3D
               variant="emerald"
               size="sm"
               onClick={handleActivateAudio}
-              icon={<Volume2 className="w-4 h-4" />}
+              icon={<Volume2 className="w-3.5 h-3.5" />}
               aria-label="Aktifkan Audio Pengumuman"
             >
-              Aktifkan Voice Studio
+              Voice Studio
             </Button3D>
           ) : (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#1B2E22]/92 border border-[#EADBBF]/20">
+            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#233A2B]/92 border border-[#EADBBF]/20 shrink-0">
               <button
                 type="button"
                 onClick={() =>
@@ -226,8 +233,23 @@ export function PublicQueueDisplay({
                 value={audioSettings.volume}
                 onChange={(e) => onUpdateAudioSettings({ volume: Number(e.target.value) })}
                 aria-label="Volume Pengumuman"
-                className="w-20 accent-[#FF3B1A] cursor-pointer"
+                className="w-16 sm:w-20 accent-[#FF3B1A] cursor-pointer"
               />
+
+              <select
+                value={audioSettings.voicePersona}
+                onChange={(e) =>
+                  onUpdateAudioSettings({
+                    voicePersona: e.target.value as VoiceStudioPersona,
+                  })
+                }
+                aria-label="Pilih Karakter Suara Bandara"
+                className="px-2 py-1 rounded-lg bg-[#16261B] border border-[#EADBBF]/20 text-[11px] font-semibold text-[#EADBBF] cursor-pointer focus:outline-none focus:border-[#FF3B1A]"
+              >
+                <option value="Zephyr">Bandara Lembut</option>
+                <option value="Kore">Terminal Hangat</option>
+                <option value="Puck">Host Santai</option>
+              </select>
 
               <button
                 type="button"
@@ -243,8 +265,18 @@ export function PublicQueueDisplay({
 
           <button
             type="button"
+            onClick={onReplayTeaser}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#233A2B]/92 border border-[#EADBBF]/20 text-xs font-semibold text-[#EADBBF] hover:border-[#FF3B1A]/60 cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Putar Teaser 12 Detik"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#FF3B1A]" />
+            <span>Teaser 12s</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleToggleFullscreen}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#1B2E22]/92 border border-[#EADBBF]/20 text-xs font-semibold text-[#EADBBF] hover:border-[#FF3B1A]/60 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#233A2B]/92 border border-[#EADBBF]/20 text-xs font-semibold text-[#EADBBF] hover:border-[#FF3B1A]/60 cursor-pointer whitespace-nowrap shrink-0"
             aria-label={isFullscreen ? 'Keluar Fullscreen' : 'Mode Fullscreen'}
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
@@ -254,7 +286,7 @@ export function PublicQueueDisplay({
       </div>
 
       {/* Mobile Unobstructed 3D Stage Window so moving 3D SMT photo cards remain visible above cards */}
-      <div className="lg:hidden min-h-[300px] pointer-events-none" aria-hidden="true" />
+      <div className="lg:hidden min-h-[290px] pointer-events-none" aria-hidden="true" />
 
       {/* Middle Zone: Keep Center 3D Photo Cards Unobstructed + Compact Right Queue Rail */}
       <div className="relative z-10 my-4 flex flex-col lg:flex-row items-end lg:items-center justify-between gap-5 flex-1">
