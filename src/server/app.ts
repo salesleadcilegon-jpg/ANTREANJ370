@@ -318,8 +318,9 @@ export function createApiHandler(): ApiRequestHandler {
         }
 
         if (role === 'SMT') {
+          const normalizedEmpId = employeeId.toUpperCase();
           const smt = env.db.smtMaster.find(
-            (s) => s.employeeId === employeeId && s.activeStatus === 'ACTIVE',
+            (s) => s.employeeId === normalizedEmpId && s.activeStatus === 'ACTIVE',
           );
           if (!smt) {
             sendJson(res, 404, { ok: false, error: 'SMT tidak ditemukan atau tidak aktif.' });
@@ -330,24 +331,148 @@ export function createApiHandler(): ApiRequestHandler {
             return;
           }
 
-          const existingHash = env.credentials.smtPinHashes[smt.employeeId];
-          if (!existingHash) {
-            const claimed = await mutateEnvelope(async (curr) => {
-              if (!curr.credentials.smtPinHashes[smt.employeeId]) {
-                curr.credentials.smtPinHashes[smt.employeeId] = hashPasscode(passcode);
-                return { envelope: curr, changed: true, result: true };
-              }
-              return { envelope: curr, changed: false, result: false };
+          // Fair Queue Rule: GPS coordinates at Informa Cilegon Center Mall are verified
+          // right during SMT login so login + attendance + queue registration happen atomically.
+          const latitude = Number(body.latitude);
+          const longitude = Number(body.longitude);
+          const accuracyMeters =
+            body.accuracyMeters !== undefined && Number.isFinite(Number(body.accuracyMeters))
+              ? Math.round(Number(body.accuracyMeters))
+              : undefined;
+
+          const geo = evaluateStoreGeofence(
+            latitude,
+            longitude,
+            env.db.settings.storeLatitude,
+            env.db.settings.storeLongitude,
+            env.db.settings.checkInRadiusMeters,
+          );
+
+          if (!geo.validCoordinates) {
+            sendJson(res, 400, {
+              ok: false,
+              code: 'GPS_REQUIRED',
+              error: `Absensi GPS wajib aktif saat login SMT di area ${env.db.settings.storeName}. Klik "Ambil Lokasi GPS" lalu coba masuk lagi.`,
             });
-            if (!claimed) {
-              sendJson(res, 409, {
-                ok: false,
-                error: 'PIN SMT baru saja didaftarkan, silakan login ulang.',
-              });
-              return;
+            return;
+          }
+
+          if (!geo.withinRadius) {
+            sendJson(res, 403, {
+              ok: false,
+              code: 'OUT_OF_RANGE',
+              distanceMeters: geo.distanceMeters,
+              radiusMeters: geo.radiusMeters,
+              error: `Login & absensi ditolak: jarak Anda ${geo.distanceMeters} m dari ${env.db.settings.storeName} (batas radius ${geo.radiusMeters} m).`,
+            });
+            return;
+          }
+
+          type SmtLoginResult =
+            | { ok: false; status: number; error: string }
+            | {
+                ok: true;
+                alreadyQueued: boolean;
+                distanceMeters: number;
+                radiusMeters: number;
+                checkInMessage: string;
+                db: typeof env.db;
+              };
+
+          const loginOut = await mutateEnvelope<SmtLoginResult>(async (curr) => {
+            const existingHash = curr.credentials.smtPinHashes[smt.employeeId];
+            if (!existingHash) {
+              curr.credentials.smtPinHashes[smt.employeeId] = hashPasscode(passcode);
+            } else if (!verifyPasscodeHash(passcode, existingHash)) {
+              return {
+                envelope: curr,
+                changed: false,
+                result: { ok: false, status: 401, error: 'PIN SMT tidak valid.' },
+              };
             }
-          } else if (!verifyPasscodeHash(passcode, existingHash)) {
-            sendJson(res, 401, { ok: false, error: 'PIN SMT tidak valid.' });
+
+            const wib = getWibParts(new Date());
+            const opDate = curr.db.settings.operationalDate;
+            const existingQueue = curr.db.dailyQueue.find(
+              (q) =>
+                q.date === opDate &&
+                q.employeeId === smt.employeeId &&
+                q.queueStatus !== 'OFFLINE',
+            );
+
+            const accNote = accuracyMeters !== undefined ? `±${accuracyMeters}m` : 'n/a';
+            const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
+
+            if (existingQueue) {
+              curr.db.auditLog.unshift({
+                id: `AUD-${Date.now()}-LGN`,
+                timestamp: wib.isoWib,
+                user: smt.employeeId,
+                action: 'GPS_LOGIN_CHECKIN_VERIFIED',
+                previousValue: `Status=${existingQueue.queueStatus}`,
+                newValue: `${smt.employeeId} login & terverifikasi di lokasi ${coordText}`,
+              });
+              curr.db.stateVersion += 1;
+              return {
+                envelope: curr,
+                changed: true,
+                result: {
+                  ok: true,
+                  alreadyQueued: true,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). Anda sudah terdaftar di antrian (${existingQueue.queueStatus}).`,
+                  db: curr.db,
+                },
+              };
+            }
+
+            const mutation = registerSmtToQueue(curr.db, {
+              employeeId: smt.employeeId,
+              actor: `GPS_LOGIN:${smt.employeeId}`,
+            });
+
+            if (!mutation.ok || !mutation.data) {
+              return {
+                envelope: curr,
+                changed: !existingHash,
+                result: {
+                  ok: true,
+                  alreadyQueued: false,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). ${mutation.error || 'Antrian belum dapat ditambahkan.'}`,
+                  db: curr.db,
+                },
+              };
+            }
+
+            mutation.db.auditLog.unshift({
+              id: `AUD-${Date.now()}-LGN`,
+              timestamp: wib.isoWib,
+              user: smt.employeeId,
+              action: 'GPS_LOGIN_CHECKIN_REGISTERED',
+              previousValue: 'UNREGISTERED',
+              newValue: `${smt.employeeId}#${mutation.data.queueNumber} @ ${coordText}`,
+            });
+            curr.db = mutation.db;
+
+            return {
+              envelope: curr,
+              changed: true,
+              result: {
+                ok: true,
+                alreadyQueued: false,
+                distanceMeters: geo.distanceMeters,
+                radiusMeters: geo.radiusMeters,
+                checkInMessage: `Login & absen GPS berhasil (${geo.distanceMeters} m). Anda otomatis masuk antrian #${mutation.data.queueNumber}.`,
+                db: curr.db,
+              },
+            };
+          });
+
+          if (!loginOut.ok) {
+            sendJson(res, loginOut.status, { ok: false, error: loginOut.error });
             return;
           }
 
@@ -360,6 +485,11 @@ export function createApiHandler(): ApiRequestHandler {
             ok: true,
             token,
             user: { role: 'SMT', displayName: smt.smtName, employeeId: smt.employeeId },
+            alreadyQueued: loginOut.alreadyQueued,
+            distanceMeters: loginOut.distanceMeters,
+            radiusMeters: loginOut.radiusMeters,
+            checkInMessage: loginOut.checkInMessage,
+            snapshot: buildPublicSnapshot(loginOut.db, false),
           });
           return;
         }

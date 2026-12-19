@@ -1,4 +1,8 @@
 import { apiSynthesizeVoiceOver } from '../../services/apiClient';
+import {
+  buildStationAnnouncementText,
+  normalizeAnnouncementScript,
+} from '../../utils/voiceText';
 
 export type VoiceStudioPersona = 'Zephyr' | 'Kore' | 'Puck';
 
@@ -12,6 +16,9 @@ export interface AudioSettings {
 }
 
 const AUDIO_PREFS_KEY = 'buddy_queue_audio_prefs_v1';
+const IDB_NAME = 'buddy_queue_tts_v3';
+const IDB_STORE = 'wavs';
+const IDB_VERSION = 1;
 
 export function loadSavedAudioPrefs(): Omit<AudioSettings, 'activated'> {
   const defaults: Omit<AudioSettings, 'activated'> = {
@@ -69,11 +76,85 @@ export function saveAudioPrefs(settings: AudioSettings): void {
   }
 }
 
+// Persistent IndexedDB cache so every natural airport WAV survives refresh & flaky mall Wi-Fi
+function openTtsDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbGetWav(key: string): Promise<string | null> {
+  const db = await openTtsDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const val = req.result;
+        resolve(typeof val === 'string' && val.length > 0 ? val : null);
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutWav(key: string, base64Wav: string): Promise<void> {
+  const db = await openTtsDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(base64Wav, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+export type AnnouncementEngineResult = {
+  played: boolean;
+  engine: 'voicestudio' | 'chime-only' | 'skipped';
+  cached?: boolean;
+  reason?: string;
+};
+
+interface FetchTtsOutcome {
+  wav: string | null;
+  status: number;
+  error?: string;
+  nonRetryable?: boolean;
+}
+
 interface QueuedAnnouncement {
   eventId: string;
   message: string;
   settings: AudioSettings;
-  resolve: (result: { played: boolean; engine: 'voicestudio' | 'fallback' | 'skipped' }) => void;
+  resolve: (result: AnnouncementEngineResult) => void;
 }
 
 class AnnouncementAudioEngine {
@@ -81,12 +162,18 @@ class AnnouncementAudioEngine {
   private seenEventIds = new Set<string>();
   private clientWavCache = new Map<string, string>();
   private decodedBufferCache = new Map<string, AudioBuffer>();
-  private inFlightFetches = new Map<string, Promise<string | null>>();
+  private inFlightFetches = new Map<
+    string,
+    Promise<{ wav: string | null; cached: boolean; reason?: string }>
+  >();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeHtmlAudio: HTMLAudioElement | null = null;
   private playbackQueue: QueuedAnnouncement[] = [];
   private isProcessingQueue = false;
   private isPrewarming = false;
+  private rateLimitedUntilMs = 0;
+  private lastRateLimitReason =
+    'Kuota Voice Studio harian sudah habis (Free Tier: 10 permintaan/hari). Bel bandara tetap diputar agar suara konsisten tanpa suara AI kaku.';
 
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -122,100 +209,154 @@ class AnnouncementAudioEngine {
           // Ignore unlock errors
         }
       }
-      if (this.isSpeechSupported()) {
-        window.speechSynthesis.getVoices();
-      }
       return true;
     } catch {
       return false;
     }
   }
 
-  public isSpeechSupported(): boolean {
-    return typeof window !== 'undefined' && 'speechSynthesis' in window;
-  }
-
   private buildCacheKey(message: string, voicePersona: VoiceStudioPersona): string {
-    return `${voicePersona}::${message.trim()}`;
+    const normalized = normalizeAnnouncementScript(message);
+    return `${voicePersona}::v3::${normalized}`;
   }
 
   private async fetchWithTimeout(
-    message: string,
+    normalizedMessage: string,
     voicePersona: VoiceStudioPersona,
     timeoutMs: number,
-  ): Promise<string | null> {
+  ): Promise<FetchTtsOutcome> {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      // Call fetch directly with AbortController so stalled requests never hang playback
       const resp = await fetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: message, voice: voicePersona }),
+        body: JSON.stringify({ text: normalizedMessage, voice: voicePersona }),
         signal: controller.signal,
       });
-      if (!resp.ok) return null;
       const data = (await resp.json().catch(() => ({}))) as {
         ok?: boolean;
         audioBase64?: string;
+        error?: string;
       };
-      return data.ok && data.audioBase64 ? data.audioBase64 : null;
+      if (resp.ok && data.ok && data.audioBase64) {
+        return { wav: data.audioBase64, status: resp.status };
+      }
+      const nonRetryable =
+        resp.status === 429 ||
+        resp.status === 400 ||
+        resp.status === 401 ||
+        resp.status === 403 ||
+        resp.status === 503;
+      return {
+        wav: null,
+        status: resp.status,
+        error: data.error || `Request Voice Studio gagal (${resp.status}).`,
+        nonRetryable,
+      };
     } catch {
-      return null;
+      return { wav: null, status: 0, error: 'Koneksi Voice Studio timeout atau terputus.' };
     } finally {
       window.clearTimeout(timer);
     }
   }
 
   private async getOrFetchStudioWav(
-    message: string,
+    rawMessage: string,
     voicePersona: VoiceStudioPersona,
-  ): Promise<string | null> {
-    const cleanMsg = message.trim();
-    const key = this.buildCacheKey(cleanMsg, voicePersona);
+    priority: 'urgent' | 'cache-only' = 'urgent',
+  ): Promise<{ wav: string | null; cached: boolean; reason?: string }> {
+    const normalizedMsg = normalizeAnnouncementScript(rawMessage);
+    if (!normalizedMsg) return { wav: null, cached: false };
+    const key = this.buildCacheKey(normalizedMsg, voicePersona);
 
-    const cached = this.clientWavCache.get(key);
-    if (cached) return cached;
+    // 1. RAM cache (instant 0ms)
+    const memCached = this.clientWavCache.get(key);
+    if (memCached) return { wav: memCached, cached: true };
 
+    // 2. Deduplicate concurrent fetches
     const existingFlight = this.inFlightFetches.get(key);
     if (existingFlight) return existingFlight;
 
-    const task = (async (): Promise<string | null> => {
-      // Attempt 1 (fast path 6.5s timeout), then Attempt 2 (retry once up to 8s) for reliability
-      let audioBase64 = await this.fetchWithTimeout(cleanMsg, voicePersona, 6500);
-      if (!audioBase64) {
-        audioBase64 = await this.fetchWithTimeout(cleanMsg, voicePersona, 8000);
+    const task = (async (): Promise<{ wav: string | null; cached: boolean; reason?: string }> => {
+      // 3. Persistent IndexedDB cache (0ms offline/reload survival)
+      const idbCached = await idbGetWav(key);
+      if (idbCached) {
+        this.rememberWav(key, idbCached, false);
+        void this.decodeAndCacheBuffer(key, idbCached);
+        return { wav: idbCached, cached: true };
       }
-      if (!audioBase64) {
-        try {
-          const fallbackRes = await apiSynthesizeVoiceOver(cleanMsg, voicePersona);
-          if (fallbackRes.ok && fallbackRes.audioBase64) {
-            audioBase64 = fallbackRes.audioBase64;
-          }
-        } catch {
-          // Will fall back to Web Speech only if server TTS truly failed
+
+      // Cache-only warm-up never hits upstream API so Free Tier daily quota is preserved
+      if (priority === 'cache-only') {
+        return { wav: null, cached: false };
+      }
+
+      // Fast-fail during active 429 cooldown so playback is instant (no stalled retries)
+      if (Date.now() < this.rateLimitedUntilMs) {
+        return { wav: null, cached: false, reason: this.lastRateLimitReason };
+      }
+
+      // 4. Server Voice Studio TTS (gemini-3.8-flash-lite-tts id-ID)
+      const timeouts = [10000, 14000];
+      let lastReason: string | undefined;
+
+      for (let i = 0; i < timeouts.length; i++) {
+        const outcome = await this.fetchWithTimeout(normalizedMsg, voicePersona, timeouts[i]);
+        if (outcome.wav) {
+          this.rememberWav(key, outcome.wav, true);
+          void this.decodeAndCacheBuffer(key, outcome.wav);
+          return { wav: outcome.wav, cached: false };
+        }
+        lastReason = outcome.error;
+        if (outcome.status === 429) {
+          // Pause upstream calls for 10 minutes after hitting quota limit
+          this.rateLimitedUntilMs = Date.now() + 10 * 60 * 1000;
+          if (outcome.error) this.lastRateLimitReason = outcome.error;
+          return { wav: null, cached: false, reason: this.lastRateLimitReason };
+        }
+        if (outcome.nonRetryable) {
+          return { wav: null, cached: false, reason: lastReason };
+        }
+        if (i < timeouts.length - 1) {
+          await delayMs(400);
         }
       }
 
-      if (audioBase64) {
-        if (this.clientWavCache.size >= 48) {
-          const first = this.clientWavCache.keys().next().value;
-          if (first) {
-            this.clientWavCache.delete(first);
-            this.decodedBufferCache.delete(first);
-          }
+      try {
+        const lastChance = await apiSynthesizeVoiceOver(normalizedMsg, voicePersona);
+        if (lastChance.ok && lastChance.audioBase64) {
+          this.rememberWav(key, lastChance.audioBase64, true);
+          void this.decodeAndCacheBuffer(key, lastChance.audioBase64);
+          return { wav: lastChance.audioBase64, cached: false };
         }
-        this.clientWavCache.set(key, audioBase64);
-        // Pre-decode AudioBuffer into RAM immediately for zero-latency playback
-        void this.decodeAndCacheBuffer(key, audioBase64);
+      } catch (err) {
+        if (err instanceof Error && err.message) {
+          lastReason = err.message;
+        }
       }
-      return audioBase64;
+
+      return { wav: null, cached: false, reason: lastReason };
     })().finally(() => {
       this.inFlightFetches.delete(key);
     });
 
     this.inFlightFetches.set(key, task);
     return task;
+  }
+
+  private rememberWav(key: string, base64Wav: string, persistIdb: boolean): void {
+    if (this.clientWavCache.size >= 160) {
+      const first = this.clientWavCache.keys().next().value;
+      if (first) {
+        this.clientWavCache.delete(first);
+        this.decodedBufferCache.delete(first);
+      }
+    }
+    this.clientWavCache.set(key, base64Wav);
+    if (persistIdb) {
+      void idbPutWav(key, base64Wav);
+    }
   }
 
   private async decodeAndCacheBuffer(cacheKey: string, base64Wav: string): Promise<AudioBuffer | null> {
@@ -238,8 +379,7 @@ class AnnouncementAudioEngine {
   }
 
   /**
-   * Background pre-warmer: fetches and decodes WAV audio for the next upcoming SMTs in queue
-   * so pressing "SEDANG BUDDY" triggers instant, natural airport PA announcements with zero delay.
+   * Hydrates already-cached IndexedDB clips into RAM for upcoming SMTs (zero API quota spent).
    */
   public async prewarmUpcoming(
     smtNames: string[],
@@ -248,16 +388,16 @@ class AnnouncementAudioEngine {
     if (typeof window === 'undefined' || this.isPrewarming) return;
     const uniqueNames = Array.from(
       new Set(smtNames.map((n) => n.trim()).filter(Boolean)),
-    ).slice(0, 3);
+    ).slice(0, 10);
     if (uniqueNames.length === 0) return;
 
     this.isPrewarming = true;
     try {
       for (const name of uniqueNames) {
-        const msg = `Kepada ${name}, agar bersiap untuk menyambut customer di entrance utama.`;
+        const msg = buildStationAnnouncementText(name);
         const key = this.buildCacheKey(msg, voicePersona);
         if (!this.clientWavCache.has(key)) {
-          await this.getOrFetchStudioWav(msg, voicePersona);
+          await this.getOrFetchStudioWav(msg, voicePersona, 'cache-only');
         } else if (!this.decodedBufferCache.has(key)) {
           const wav = this.clientWavCache.get(key);
           if (wav) await this.decodeAndCacheBuffer(key, wav);
@@ -354,8 +494,7 @@ class AnnouncementAudioEngine {
           harmonic3.stop(now + n.start + n.duration + 0.1);
         }
 
-        // Tighter handoff (~1.35s) so voice begins right as the 4th bell note resonates
-        window.setTimeout(resolve, 1350);
+        window.setTimeout(resolve, 1300);
       } catch {
         resolve();
       }
@@ -410,13 +549,6 @@ class AnnouncementAudioEngine {
         // Ignore
       }
       this.activeHtmlAudio = null;
-    }
-    if (this.isSpeechSupported()) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
-      }
     }
   }
 
@@ -522,41 +654,6 @@ class AnnouncementAudioEngine {
     });
   }
 
-  public speakFallbackIndonesian(message: string, volume = 0.85): Promise<void> {
-    return new Promise((resolve) => {
-      if (!this.isSpeechSupported()) {
-        resolve();
-        return;
-      }
-      try {
-        const synth = window.speechSynthesis;
-        synth.cancel();
-
-        const utterance = new SpeechSynthesisUtterance(message);
-        utterance.lang = 'id-ID';
-        utterance.rate = 0.94;
-        utterance.pitch = 1.02;
-        utterance.volume = Math.max(0, Math.min(1, volume));
-
-        const voices = synth.getVoices();
-        const preferredVoice =
-          voices.find((v) => /google.*indonesia/i.test(v.name)) ??
-          voices.find((v) => /gadis|damayanti/i.test(v.name)) ??
-          voices.find((v) => v.lang.toLowerCase() === 'id-id') ??
-          voices.find((v) => v.lang.toLowerCase().startsWith('id'));
-        if (preferredVoice) {
-          utterance.voice = preferredVoice;
-        }
-
-        utterance.onend = () => resolve();
-        utterance.onerror = () => resolve();
-        synth.speak(utterance);
-      } catch {
-        resolve();
-      }
-    });
-  }
-
   private async processQueue(): Promise<void> {
     if (this.isProcessingQueue) return;
     this.isProcessingQueue = true;
@@ -564,32 +661,34 @@ class AnnouncementAudioEngine {
     try {
       while (this.playbackQueue.length > 0) {
         const item = this.playbackQueue.shift()!;
-        const { message, settings } = item;
+        const { settings } = item;
+        const normalizedMsg = normalizeAnnouncementScript(item.message);
         const voicePersona: VoiceStudioPersona = settings.voicePersona || 'Zephyr';
-        const cacheKey = this.buildCacheKey(message, voicePersona);
+        const cacheKey = this.buildCacheKey(normalizedMsg, voicePersona);
 
-        // Kick off Voice Studio fetch in parallel with the station chime
-        const studioPromise = this.getOrFetchStudioWav(message, voicePersona);
+        // Fetch from RAM / IndexedDB / Voice Studio server in parallel with the station chime
+        const studioPromise = this.getOrFetchStudioWav(normalizedMsg, voicePersona, 'urgent');
 
         if (settings.bellEnabled) {
           await this.playServiceBell(settings.volume);
         }
 
-        const studioWav = await studioPromise;
-        let engine: 'voicestudio' | 'fallback' = 'voicestudio';
+        const { wav: studioWav, cached, reason } = await studioPromise;
 
         if (studioWav) {
           await this.playStudioWav(cacheKey, studioWav, settings.volume);
+          if (settings.transitionSoundEnabled) {
+            this.playTransitionChime(settings.volume);
+          }
+          item.resolve({ played: true, engine: 'voicestudio', cached });
         } else {
-          engine = 'fallback';
-          await this.speakFallbackIndonesian(message, settings.volume);
+          // NEVER switch to robotic browser speechSynthesis (inconsistent & spells names wrong).
+          // Keep audio quality consistent by playing clean airport chime only.
+          if (settings.transitionSoundEnabled) {
+            this.playTransitionChime(settings.volume);
+          }
+          item.resolve({ played: true, engine: 'chime-only', cached: false, reason });
         }
-
-        if (settings.transitionSoundEnabled) {
-          this.playTransitionChime(settings.volume);
-        }
-
-        item.resolve({ played: true, engine });
       }
     } finally {
       this.isProcessingQueue = false;
@@ -601,7 +700,7 @@ class AnnouncementAudioEngine {
     message: string,
     settings: AudioSettings,
     force = false,
-  ): Promise<{ played: boolean; engine: 'voicestudio' | 'fallback' | 'skipped' }> {
+  ): Promise<AnnouncementEngineResult> {
     if (!settings.activated || !settings.announcementEnabled) {
       return Promise.resolve({ played: false, engine: 'skipped' });
     }
@@ -615,7 +714,6 @@ class AnnouncementAudioEngine {
       if (oldest) this.seenEventIds.delete(oldest);
     }
 
-    // Limit backlog to 2 queued announcements so Display stays snappy & never repeats stale names
     if (this.playbackQueue.length >= 2) {
       const dropped = this.playbackQueue.shift();
       dropped?.resolve({ played: false, engine: 'skipped' });
@@ -633,4 +731,3 @@ class AnnouncementAudioEngine {
 }
 
 export const announcementEngine = new AnnouncementAudioEngine();
-

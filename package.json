@@ -8,7 +8,7 @@
     "build": "vite build && esbuild src/server/apiEntry.ts --bundle --platform=node --format=esm --target=node20 --outfile=api/index.js",
     "start": "NODE_ENV=production tsx server.ts",
     "preview": "vite preview",
-    "test": "tsx --test src/shared/queueLogic.test.ts src/utils/weeklyInsights.test.ts src/utils/geofence.test.ts",
+    "test": "tsx --test src/shared/queueLogic.test.ts src/utils/weeklyInsights.test.ts src/utils/geofence.test.ts src/utils/voiceText.test.ts",
     "clean": "rm -rf dist server.js api/index.js",
     "lint": "tsc --noEmit"
   },

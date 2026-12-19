@@ -1,4 +1,8 @@
 import { GoogleGenAI } from '@google/genai/web';
+import {
+  buildStationAnnouncementText,
+  normalizeAnnouncementScript,
+} from '../utils/voiceText';
 
 export type StudioVoiceId = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
 
@@ -15,6 +19,10 @@ function getAudioAiClient(): GoogleGenAI | null {
       apiKey,
       apiVersion: 'v1beta',
       httpOptions: {
+        timeout: 8000,
+        retryOptions: {
+          attempts: 1,
+        },
         headers: {
           'User-Agent': 'aistudio-build',
         },
@@ -31,24 +39,18 @@ interface CachedTtsEntry {
 }
 
 const ttsAudioCache = new Map<string, CachedTtsEntry>();
-const MAX_CACHE_ENTRIES = 60;
+const MAX_CACHE_ENTRIES = 200;
+let rateLimitedUntilMs = 0;
+const RATE_LIMIT_COOLDOWN_MS = 10 * 60 * 1000;
+const QUOTA_EXCEEDED_MESSAGE =
+  'Kuota Voice Studio harian sudah habis (Free Tier: 10 permintaan/hari). Bel bandara tetap diputar agar suara konsisten tanpa suara AI kaku.';
 
 export function formatNaturalStationAnnouncement(smtName: string): string {
-  const cleanName = smtName.trim() || 'petugas SMT';
-  return `Kepada ${cleanName}, agar bersiap untuk menyambut customer di entrance utama.`;
-}
-
-/**
- * Adds gentle conversational pause pacing for natural Indonesian airport PA delivery.
- */
-function shapeIndonesianAirportScript(raw: string): string {
-  const trimmed = raw.trim().replace(/\s+/g, ' ');
-  // Ensure soft natural breathing pause right after "Kepada [Nama],"
-  return trimmed.replace(/^(Kepada\s+[^,]+),?\s+(agar\s+)/i, '$1, ... $2');
+  return buildStationAnnouncementText(smtName);
 }
 
 const AIRPORT_PA_STYLE =
-  'Speak like a real, warm, experienced female airport public address announcer at Soekarno-Hatta International Airport Terminal 3 in Indonesia. Native Indonesian pronunciation with soft natural vowels, gentle smiling warmth, poised hospitality tone, unhurried steady tempo, natural breath pauses at commas, relaxed human intonation, NOT robotic, NOT news-anchor stiff, NOT monotone.';
+  'Clear, warm, natural Indonesian female airport announcer at Soekarno-Hatta Terminal 3. Native Indonesian pronunciation with crisp vowels and natural word stress. Pronounce every Indonesian name smoothly as whole words, NEVER spell out individual letters. Calm, smiling hospitality tone, steady unhurried pace, gentle pause at the comma.';
 
 export async function synthesizeVoiceStudioAnnouncement(params: {
   text: string;
@@ -57,8 +59,8 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
   | { ok: true; audioBase64: string; mimeType: string; cached: boolean; modelUsed: string }
   | { ok: false; status: number; error: string }
 > {
-  const cleanText = params.text.trim().slice(0, 280);
-  if (!cleanText) {
+  const normalizedText = normalizeAnnouncementScript(params.text).slice(0, 280);
+  if (!normalizedText) {
     return { ok: false, status: 400, error: 'Teks pengumuman tidak boleh kosong.' };
   }
 
@@ -67,7 +69,7 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
       ? (params.voice as StudioVoiceId)
       : 'Zephyr';
 
-  const cacheKey = `${voiceName}::v2::${cleanText}`;
+  const cacheKey = `${voiceName}::v3::${normalizedText}`;
   const hit = ttsAudioCache.get(cacheKey);
   if (hit) {
     return {
@@ -76,6 +78,14 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
       mimeType: hit.mimeType,
       cached: true,
       modelUsed: hit.modelUsed,
+    };
+  }
+
+  if (Date.now() < rateLimitedUntilMs) {
+    return {
+      ok: false,
+      status: 429,
+      error: QUOTA_EXCEEDED_MESSAGE,
     };
   }
 
@@ -88,14 +98,36 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
     };
   }
 
-  const shapedScript = shapeIndonesianAirportScript(cleanText);
+  // Primary: gemini-3.8-flash-lite-tts with explicit language: 'id-ID' for low latency
+  // and consistent Indonesian pronunciation (never spells names as English acronyms).
   const attempts: Array<{ model: string; input: unknown; speech_config: unknown }> = [
+    {
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: normalizedText,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: AIRPORT_PA_STYLE,
+            },
+          ],
+        },
+      ],
+      speech_config: [
+        {
+          language: 'id-ID',
+          voice: voiceName,
+        },
+      ],
+    },
     {
       model: 'gemini-3.8-flash-tts',
       input: [
         {
           type: 'text',
-          text: shapedScript,
+          text: normalizedText,
           annotations: [
             {
               type: 'speech_metadata',
@@ -114,41 +146,26 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
         ],
       },
     },
-    {
-      model: 'gemini-3.8-flash-lite-tts',
-      input: [
-        {
-          type: 'text',
-          text: cleanText,
-          annotations: [
-            {
-              type: 'speech_metadata',
-              style: AIRPORT_PA_STYLE,
-            },
-          ],
-        },
-      ],
-      speech_config: [
-        {
-          language: 'id-ID',
-          voice: voiceName,
-        },
-      ],
-    },
   ];
 
   let lastError = 'Gagal menghasilkan audio Voice Studio.';
   for (const attempt of attempts) {
     try {
-      const interaction = await client.interactions.create({
-        model: attempt.model,
-        input: attempt.input as never,
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: attempt.speech_config as never,
+      const interaction = await client.interactions.create(
+        {
+          model: attempt.model,
+          input: attempt.input as never,
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: attempt.speech_config as never,
+          },
+          store: false,
         },
-        store: false,
-      });
+        {
+          retries: { strategy: 'none' },
+          timeout_ms: 8000,
+        } as never
+      );
 
       const audio = interaction.output_audio;
       if (!audio?.data) {
@@ -175,7 +192,24 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
         modelUsed: attempt.model,
       };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : lastError;
+      const msg = err instanceof Error ? err.message : lastError;
+      lastError = msg;
+      // Fail fast on quota exhaustion or invalid credentials so audio never stalls
+      if (/429|rate limit|resource_exhausted|quota/i.test(msg)) {
+        rateLimitedUntilMs = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        return {
+          ok: false,
+          status: 429,
+          error: QUOTA_EXCEEDED_MESSAGE,
+        };
+      }
+      if (/403|permission_denied|api_key_invalid|401/i.test(msg)) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'API Key Voice Studio tidak valid atau ditolak server.',
+        };
+      }
     }
   }
 

@@ -69,14 +69,32 @@ export async function loginWithRole(params: {
   role: 'ADMIN' | 'SMT' | 'DISPLAY';
   passcode?: string;
   employeeId?: string;
-}): Promise<{ ok: boolean; token: string; user: AuthSessionUser }> {
-  const res = await apiFetch<{ ok: boolean; token: string; user: AuthSessionUser }>(
-    '/api/auth/login',
-    {
-      method: 'POST',
-      body: JSON.stringify(params),
-    },
-  );
+  latitude?: number;
+  longitude?: number;
+  accuracyMeters?: number;
+}): Promise<{
+  ok: boolean;
+  token: string;
+  user: AuthSessionUser;
+  alreadyQueued?: boolean;
+  distanceMeters?: number;
+  radiusMeters?: number;
+  checkInMessage?: string;
+  snapshot?: PublicQueueSnapshot;
+}> {
+  const res = await apiFetch<{
+    ok: boolean;
+    token: string;
+    user: AuthSessionUser;
+    alreadyQueued?: boolean;
+    distanceMeters?: number;
+    radiusMeters?: number;
+    checkInMessage?: string;
+    snapshot?: PublicQueueSnapshot;
+  }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
   setAuthToken(res.token);
   return res;
 }

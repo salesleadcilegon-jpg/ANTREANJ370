@@ -18,6 +18,7 @@ import {
   type AudioSettings,
   type VoiceStudioPersona,
 } from '../features/announcements/announcementEngine';
+import { buildStationAnnouncementText } from '../utils/voiceText';
 import { formatDurationSeconds, getWibParts } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
 import { QueueStage3D, type Card3DSmtData } from '../components/QueueStage3D';
@@ -28,6 +29,7 @@ interface PublicQueueDisplayProps {
   audioSettings: AudioSettings;
   onUpdateAudioSettings: (next: Partial<AudioSettings>) => void;
   onReplayTeaser: () => void;
+  onAudioNotice?: (type: 'success' | 'error', text: string) => void;
 }
 
 export function PublicQueueDisplay({
@@ -35,6 +37,7 @@ export function PublicQueueDisplay({
   audioSettings,
   onUpdateAudioSettings,
   onReplayTeaser,
+  onAudioNotice,
 }: PublicQueueDisplayProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [testingAudio, setTestingAudio] = useState(false);
@@ -132,10 +135,11 @@ export function PublicQueueDisplay({
     if (snapshot.latestAnnouncement) {
       announcementEngine.markSeenWithoutPlaying(snapshot.latestAnnouncement.eventId);
     }
-    const upcomingNames = snapshot.waitingQueue.slice(0, 3).map((q) => q.smtName);
+    const upcomingNames = snapshot.waitingQueue.slice(0, 10).map((q) => q.smtName);
     if (upcomingNames.length > 0) {
       void announcementEngine.prewarmUpcoming(upcomingNames, audioSettings.voicePersona);
     }
+    onAudioNotice?.('success', 'Voice Studio aktif & siap memutar pengumuman bandara.');
   };
 
   const handleTestAnnouncement = async () => {
@@ -144,13 +148,20 @@ export function PublicQueueDisplay({
     try {
       await announcementEngine.activate();
       onUpdateAudioSettings({ activated: true });
-      const targetName = snapshot.waitingQueue[0]?.smtName ?? 'Rizky Pratama';
-      await announcementEngine.announceEvent(
+      const targetName = snapshot.waitingQueue[0]?.smtName ?? 'Nadia Kusuma';
+      const result = await announcementEngine.announceEvent(
         `TEST-${Date.now()}`,
-        `Kepada ${targetName}, agar bersiap untuk menyambut customer di entrance utama.`,
+        buildStationAnnouncementText(targetName),
         { ...audioSettings, activated: true },
         true,
       );
+      if (result.engine === 'chime-only') {
+        onAudioNotice?.(
+          'error',
+          result.reason ||
+            'Koneksi Voice Studio belum tersedia — hanya bel bandara diputar agar suara tidak berubah kaku.',
+        );
+      }
     } finally {
       setTestingAudio(false);
     }

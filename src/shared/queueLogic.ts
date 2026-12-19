@@ -15,6 +15,7 @@ import {
   DEFAULT_STORE_LATITUDE,
   DEFAULT_STORE_LONGITUDE,
 } from '../utils/geofence';
+import { buildStationAnnouncementText } from '../utils/voiceText';
 import { getWibParts, parseClosingMinutes } from '../utils/wibTime';
 
 export const ROTATION_ORDER: StandbySlotCode[] = ['L1-A', 'L1-B', 'L2-A'];
@@ -146,7 +147,7 @@ export function createInitialDatabase(now: Date = new Date()): BuddyQueueDatabas
           entrance: 'Gate Entrance 1, Floor 1',
           floor: 1,
           standbySlot: 'L1-A',
-          message: `Kepada ${firstSmt.smtName}, agar bersiap untuk menyambut customer di entrance utama.`,
+          message: buildStationAnnouncementText(firstSmt.smtName),
           createdAt: wib.isoWib,
         },
       ]
@@ -285,7 +286,7 @@ function createPromotionAnnouncement(
     entrance: targetSlot.entranceName,
     floor: targetSlot.floor,
     standbySlot: targetSlot.slotCode,
-    message: `Kepada ${nextWaiting.smtName}, agar bersiap untuk menyambut customer di entrance utama.`,
+    message: buildStationAnnouncementText(nextWaiting.smtName),
     createdAt: wib.isoWib,
   };
   db.announcements.unshift(event);

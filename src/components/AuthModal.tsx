@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Lock, ShieldCheck, User, X } from 'lucide-react';
-import type { AuthSessionUser, SmtMasterRecord } from '../types/buddyQueue';
+import { LocateFixed, Lock, MapPin, ShieldCheck, User, X } from 'lucide-react';
+import type {
+  AuthSessionUser,
+  PublicQueueSnapshot,
+  SmtMasterRecord,
+} from '../types/buddyQueue';
 import {
   apiLoginWithGoogleAdmin,
   claimAdminPasscode,
@@ -11,15 +15,32 @@ import {
   getGoogleWorkspaceAccessToken,
   signInWithGoogleWorkspace,
 } from '../services/googleWorkspaceAuth';
+import {
+  DEFAULT_CHECKIN_RADIUS_METERS,
+  DEFAULT_STORE_LATITUDE,
+  DEFAULT_STORE_LONGITUDE,
+  evaluateStoreGeofence,
+} from '../utils/geofence';
 import { Button3D } from './Button3D';
+
+interface StoreGeofenceInfo {
+  storeName: string;
+  storeLatitude: number;
+  storeLongitude: number;
+  checkInRadiusMeters: number;
+}
 
 interface AuthModalProps {
   open: boolean;
   smtList: SmtMasterRecord[];
+  storeSettings?: StoreGeofenceInfo;
   currentUser: AuthSessionUser;
   defaultTab?: 'SMT' | 'ADMIN' | 'DISPLAY';
   onClose: () => void;
-  onAuthenticated: (user: AuthSessionUser) => void;
+  onAuthenticated: (
+    user: AuthSessionUser,
+    extra?: { checkInMessage?: string; snapshot?: PublicQueueSnapshot },
+  ) => void;
 }
 
 function GoogleGlyph() {
@@ -51,9 +72,18 @@ function GoogleGlyph() {
   );
 }
 
+interface GpsReading {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  distanceMeters: number;
+  withinRadius: boolean;
+}
+
 export function AuthModal({
   open,
   smtList,
+  storeSettings,
   currentUser,
   defaultTab = 'SMT',
   onClose,
@@ -67,12 +97,22 @@ export function AuthModal({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [gpsReading, setGpsReading] = useState<GpsReading | null>(null);
+  const [gpsHint, setGpsHint] = useState<string | null>(null);
+
+  const storeName = storeSettings?.storeName || 'Informa Cilegon Center Mall';
+  const storeLat = storeSettings?.storeLatitude ?? DEFAULT_STORE_LATITUDE;
+  const storeLng = storeSettings?.storeLongitude ?? DEFAULT_STORE_LONGITUDE;
+  const checkInRadius = storeSettings?.checkInRadiusMeters ?? DEFAULT_CHECKIN_RADIUS_METERS;
 
   useEffect(() => {
     if (!open) return;
     setTab(defaultTab);
     setError(null);
     setPasscode('');
+    setGpsReading(null);
+    setGpsHint(null);
     fetchAuthStatus()
       .then((res) => {
         setAdminClaimed(res.adminClaimed);
@@ -92,6 +132,71 @@ export function AuthModal({
 
   const isSelectedSmtClaimed = claimedSmtIds.includes(employeeId);
   const existingGoogleToken = getGoogleWorkspaceAccessToken();
+
+  const requestDeviceGps = (): Promise<GpsReading> => {
+    return new Promise((resolve, reject) => {
+      if (!('geolocation' in navigator)) {
+        reject(new Error('Browser perangkat ini tidak mendukung GPS / Geolocation.'));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          const lat = position.coords.latitude;
+          const lng = position.coords.longitude;
+          const accuracy = Number.isFinite(position.coords.accuracy)
+            ? Math.round(position.coords.accuracy)
+            : undefined;
+          const geo = evaluateStoreGeofence(lat, lng, storeLat, storeLng, checkInRadius);
+          resolve({
+            lat,
+            lng,
+            accuracy,
+            distanceMeters: geo.distanceMeters,
+            withinRadius: geo.withinRadius,
+          });
+        },
+        (geoErr) => {
+          if (geoErr.code === geoErr.PERMISSION_DENIED) {
+            reject(
+              new Error(
+                `Izin lokasi GPS ditolak. Aktifkan izin Lokasi di browser untuk login & absen di ${storeName}.`,
+              ),
+            );
+          } else if (geoErr.code === geoErr.POSITION_UNAVAILABLE) {
+            reject(new Error('Sinyal GPS tidak tersedia. Pastikan Lokasi/GPS perangkat menyala.'));
+          } else if (geoErr.code === geoErr.TIMEOUT) {
+            reject(new Error('Waktu pembacaan GPS habis. Coba lagi di area yang lebih terbuka.'));
+          } else {
+            reject(new Error('Gagal membaca koordinat GPS perangkat.'));
+          }
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+      );
+    });
+  };
+
+  const handleCaptureGps = async () => {
+    setError(null);
+    setLocating(true);
+    setGpsHint('Membaca titik koordinat GPS perangkat...');
+    try {
+      const reading = await requestDeviceGps();
+      setGpsReading(reading);
+      if (reading.withinRadius) {
+        setGpsHint(`Lokasi valid — jarak ${reading.distanceMeters} m dari ${storeName}.`);
+      } else {
+        setGpsHint(
+          `Di luar area (${reading.distanceMeters} m). Maksimum radius absensi ${checkInRadius} m.`,
+        );
+      }
+    } catch (err) {
+      setGpsReading(null);
+      setGpsHint(null);
+      setError(err instanceof Error ? err.message : 'Gagal membaca lokasi GPS.');
+    } finally {
+      setLocating(false);
+    }
+  };
 
   const handleGoogleAdminLogin = async (useExisting = false) => {
     setError(null);
@@ -139,8 +244,33 @@ export function AuthModal({
           onClose();
         }
       } else {
-        const res = await loginWithRole({ role: 'SMT', employeeId, passcode });
-        onAuthenticated(res.user);
+        let reading = gpsReading;
+        if (!reading) {
+          setGpsHint('Memverifikasi titik GPS Anda di lokasi toko...');
+          reading = await requestDeviceGps();
+          setGpsReading(reading);
+        }
+        if (!reading.withinRadius) {
+          setGpsHint(
+            `Di luar area (${reading.distanceMeters} m). Maksimum radius absensi ${checkInRadius} m.`,
+          );
+          throw new Error(
+            `Login & absensi ditolak: jarak Anda ${reading.distanceMeters} m dari ${storeName} (batas radius ${checkInRadius} m).`,
+          );
+        }
+
+        const res = await loginWithRole({
+          role: 'SMT',
+          employeeId,
+          passcode,
+          latitude: reading.lat,
+          longitude: reading.lng,
+          accuracyMeters: reading.accuracy,
+        });
+        onAuthenticated(res.user, {
+          checkInMessage: res.checkInMessage,
+          snapshot: res.snapshot,
+        });
         onClose();
       }
     } catch (err) {
@@ -152,7 +282,7 @@ export function AuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#233A2B]/55 backdrop-blur-sm px-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#233A2B]/55 backdrop-blur-sm px-4 py-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
@@ -226,6 +356,7 @@ export function AuthModal({
                     ))}
                 </select>
               </div>
+
               <div>
                 <label htmlFor="login-smt-pin" className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5">
                   {isSelectedSmtClaimed
@@ -242,9 +373,53 @@ export function AuthModal({
                   minLength={4}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]"
                 />
-                <p className="mt-1.5 text-[11px] text-[#233A2B]/65">
-                  Setelah masuk, lakukan <strong>Absen GPS</strong> di dalam area Informa Cilegon Center Mall untuk mendaftar ke antrian.
-                </p>
+              </div>
+
+              {/* Mandatory GPS Attendance inside SMT Login */}
+              <div className="rounded-2xl bg-[#EADBBF]/75 border border-[#233A2B]/18 p-3.5 space-y-2.5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FF3B1A]">
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    Absensi Lokasi GPS (Wajib)
+                  </div>
+                  <p className="text-[11px] text-[#233A2B]/75 mt-0.5 leading-snug">
+                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m</strong>. Saat berhasil login, Anda otomatis terdaftar di antrian FIFO.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={locating || loading}
+                  onClick={() => void handleCaptureGps()}
+                  className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 ${
+                    gpsReading?.withinRadius
+                      ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
+                      : 'bg-white border-[#233A2B]/25 text-[#233A2B] hover:border-[#FF3B1A]'
+                  }`}
+                >
+                  <LocateFixed className="w-3.5 h-3.5" />
+                  <span>
+                    {locating
+                      ? 'Membaca Koordinat GPS...'
+                      : gpsReading?.withinRadius
+                        ? `Lokasi Valid (${gpsReading.distanceMeters} m) · Perbarui`
+                        : 'Ambil Lokasi GPS Sekarang'}
+                  </span>
+                </button>
+
+                {gpsHint && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      gpsReading?.withinRadius
+                        ? 'text-[#233A2B]'
+                        : gpsReading
+                          ? 'text-[#B8250D]'
+                          : 'text-[#233A2B]/70'
+                    }`}
+                  >
+                    {gpsHint}
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -289,7 +464,7 @@ export function AuthModal({
             variant={tab === 'ADMIN' ? 'navy' : 'emerald'}
             size="md"
             loading={loading}
-            disabled={googleLoading}
+            disabled={googleLoading || locating}
             className="w-full"
             icon={
               tab === 'ADMIN' ? (
@@ -306,8 +481,10 @@ export function AuthModal({
               : tab === 'ADMIN'
                 ? 'Masuk Admin dengan Passcode'
                 : tab === 'SMT' && !isSelectedSmtClaimed
-                  ? 'Daftarkan PIN & Masuk'
-                  : `Masuk sebagai ${tab}`}
+                  ? 'Daftarkan PIN, Absen & Masuk'
+                  : tab === 'SMT'
+                    ? 'Absen GPS & Masuk Antrian'
+                    : `Masuk sebagai ${tab}`}
           </Button3D>
         </form>
 

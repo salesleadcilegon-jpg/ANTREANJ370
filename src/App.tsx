@@ -130,14 +130,24 @@ export default function App() {
         initialSnapshotLoadedRef.current = true;
         announcementEngine.markSeenWithoutPlaying(next.latestAnnouncement.eventId);
       } else {
-        void announcementEngine.announceEvent(
-          next.latestAnnouncement.eventId,
-          next.latestAnnouncement.message,
-          audioSettingsRef.current,
-        );
+        void announcementEngine
+          .announceEvent(
+            next.latestAnnouncement.eventId,
+            next.latestAnnouncement.message,
+            audioSettingsRef.current,
+          )
+          .then((res) => {
+            if (res.engine === 'chime-only') {
+              showToast(
+                'error',
+                res.reason ||
+                  'Koneksi Voice Studio sedang terputus — bel bandara diputar agar suara tidak berubah kaku.',
+              );
+            }
+          });
       }
     }
-  }, []);
+  }, [showToast]);
 
   const loadSnapshotNow = useCallback(async () => {
     if (pollInFlightRef.current) return;
@@ -200,8 +210,14 @@ export default function App() {
   }, []);
 
   const handleAuthenticated = useCallback(
-    (user: AuthSessionUser) => {
+    (
+      user: AuthSessionUser,
+      extra?: { checkInMessage?: string; snapshot?: PublicQueueSnapshot },
+    ) => {
       setAuthUser(user);
+      if (extra?.snapshot) {
+        setSnapshot(extra.snapshot);
+      }
       if (user.role === 'SMT') {
         setActiveView('smt');
       } else if (user.role === 'ADMIN') {
@@ -209,7 +225,10 @@ export default function App() {
       } else {
         setActiveView('display');
       }
-      showToast('success', `Berhasil masuk sebagai ${user.displayName} (${user.role}).`);
+      showToast(
+        'success',
+        extra?.checkInMessage || `Berhasil masuk sebagai ${user.displayName} (${user.role}).`,
+      );
     },
     [showToast],
   );
@@ -244,20 +263,32 @@ export default function App() {
         <div className="space-y-6">
           {/* Brand + Collapse Toggle */}
           <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
-            {!sidebarCollapsed && (
-              <button
-                type="button"
-                onClick={() => setActiveView(isSmtSession ? 'smt' : 'display')}
-                className="text-left cursor-pointer"
-              >
-                <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
-                  BUDDY QUEUE
+            {!sidebarCollapsed &&
+              (authUser.role === 'DISPLAY' ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('display')}
+                  className="text-left cursor-pointer"
+                >
+                  <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
+                    BUDDY QUEUE
+                  </div>
+                  <div className="text-[11px] text-[#EADBBF]/65 whitespace-nowrap">
+                    Informa Cilegon Mall
+                  </div>
+                </button>
+              ) : (
+                <div className="text-left select-none min-w-0">
+                  <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
+                    BUDDY QUEUE
+                  </div>
+                  <div className="text-[11px] text-[#EADBBF]/70 truncate">
+                    {isSmtSession
+                      ? `${authUser.displayName.split(' ')[0]} · ${authUser.employeeId}`
+                      : 'Mode Administrator'}
+                  </div>
                 </div>
-                <div className="text-[11px] text-[#EADBBF]/65 whitespace-nowrap">
-                  {isSmtSession ? `SMT · ${authUser.employeeId}` : 'Informa Cilegon Mall'}
-                </div>
-              </button>
-            )}
+              ))}
             <button
               type="button"
               onClick={() => setSidebarCollapsed((v) => !v)}
@@ -334,22 +365,31 @@ export default function App() {
       {/* Mobile Floating Glass Top Bar */}
       <header className="md:hidden sticky top-2.5 z-30 mx-3 mt-2.5 rounded-2xl glass-sidebar px-3.5 py-2.5 no-print">
         <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveView(isSmtSession ? 'smt' : 'display')}
-            className="text-left cursor-pointer min-w-0"
-          >
-            <div className="text-sm font-display font-extrabold tracking-tight text-[#EADBBF] truncate">
-              BUDDY QUEUE
+          {authUser.role === 'DISPLAY' ? (
+            <button
+              type="button"
+              onClick={() => setActiveView('display')}
+              className="text-left cursor-pointer min-w-0"
+            >
+              <div className="text-sm font-display font-extrabold tracking-tight text-[#EADBBF] truncate">
+                BUDDY QUEUE
+              </div>
+              <div className="text-[10px] text-[#EADBBF]/70 truncate">
+                Informa Cilegon Mall
+              </div>
+            </button>
+          ) : (
+            <div className="text-left select-none min-w-0">
+              <div className="text-sm font-display font-extrabold tracking-tight text-[#EADBBF] truncate">
+                BUDDY QUEUE
+              </div>
+              <div className="text-[10px] text-[#EADBBF]/75 truncate">
+                {isSmtSession
+                  ? `${authUser.displayName} · ${authUser.employeeId}`
+                  : 'Mode Administrator'}
+              </div>
             </div>
-            <div className="text-[10px] text-[#EADBBF]/70 truncate">
-              {isSmtSession
-                ? `${authUser.displayName} · ${authUser.employeeId}`
-                : authUser.role === 'ADMIN'
-                  ? 'Mode Administrator'
-                  : 'Informa Cilegon Mall'}
-            </div>
-          </button>
+          )}
 
           {authUser.role === 'DISPLAY' ? (
             <button
@@ -410,6 +450,7 @@ export default function App() {
             audioSettings={audioSettings}
             onUpdateAudioSettings={handleUpdateAudio}
             onReplayTeaser={() => setShowIntro(true)}
+            onAudioNotice={showToast}
           />
         ) : activeView === 'smt' ? (
           <SmtOperationPanel
@@ -487,6 +528,16 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         smtList={snapshot?.smtMaster ?? []}
+        storeSettings={
+          snapshot
+            ? {
+                storeName: snapshot.settings.storeName,
+                storeLatitude: snapshot.settings.storeLatitude,
+                storeLongitude: snapshot.settings.storeLongitude,
+                checkInRadiusMeters: snapshot.settings.checkInRadiusMeters,
+              }
+            : undefined
+        }
         currentUser={authUser}
         defaultTab={authModalDefaultTab}
         onClose={() => setAuthModalOpen(false)}

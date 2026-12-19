@@ -387,6 +387,38 @@ function evaluateStoreGeofence(userLat, userLng, targetLat = DEFAULT_STORE_LATIT
   };
 }
 
+// src/utils/voiceText.ts
+var ACRONYM_TOKENS = /* @__PURE__ */ new Set(["SMT", "VIP", "CR", "WIB", "L1", "L2", "L1-A", "L1-B", "L2-A"]);
+function toNaturalIndonesianName(raw) {
+  const cleaned = raw.trim().replace(/\.{2,}/g, " ").replace(/[_/\\]+/g, " ").replace(/\([^)]*\)/g, " ").replace(/[^a-zA-Z0-9\s.'-]/g, " ").replace(/\s+/g, " ").replace(/^[.\s-]+|[.\s-]+$/g, "").trim();
+  if (!cleaned) return "petugas SMT";
+  return cleaned.split(" ").map((word) => {
+    if (!word) return "";
+    const upper = word.toUpperCase();
+    if (ACRONYM_TOKENS.has(upper)) return upper;
+    return word.split("-").map((part) => {
+      if (!part) return "";
+      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+    }).join("-");
+  }).filter(Boolean).join(" ");
+}
+function buildStationAnnouncementText(smtName) {
+  const naturalName = toNaturalIndonesianName(smtName);
+  return `Kepada ${naturalName}, agar bersiap untuk menyambut customer di entrance utama.`;
+}
+function normalizeAnnouncementScript(raw) {
+  const trimmed = raw.trim().replace(/\.{2,}/g, " ").replace(/\s+/g, " ").trim();
+  if (!trimmed) return "";
+  const match2 = trimmed.match(/^Kepada\s+(.+?),?\s+(agar\s+bersiap.*)$/i);
+  if (match2) {
+    const naturalName = toNaturalIndonesianName(match2[1]);
+    const rest = match2[2].replace(/\s+/g, " ").trim();
+    const ended = /[.!?]$/.test(rest) ? rest : `${rest}.`;
+    return `Kepada ${naturalName}, ${ended}`;
+  }
+  return trimmed;
+}
+
 // src/utils/wibTime.ts
 var WIB_TIMEZONE = "Asia/Jakarta";
 function getWibParts(dateInput = /* @__PURE__ */ new Date()) {
@@ -562,7 +594,7 @@ function createInitialDatabase(now = /* @__PURE__ */ new Date()) {
       entrance: "Gate Entrance 1, Floor 1",
       floor: 1,
       standbySlot: "L1-A",
-      message: `Kepada ${firstSmt.smtName}, agar bersiap untuk menyambut customer di entrance utama.`,
+      message: buildStationAnnouncementText(firstSmt.smtName),
       createdAt: wib.isoWib
     }
   ] : [];
@@ -665,7 +697,7 @@ function createPromotionAnnouncement(db, nextWaiting, now) {
     entrance: targetSlot.entranceName,
     floor: targetSlot.floor,
     standbySlot: targetSlot.slotCode,
-    message: `Kepada ${nextWaiting.smtName}, agar bersiap untuk menyambut customer di entrance utama.`,
+    message: buildStationAnnouncementText(nextWaiting.smtName),
     createdAt: wib.isoWib
   };
   db.announcements.unshift(event);
@@ -26651,6 +26683,10 @@ function getAudioAiClient() {
       apiKey,
       apiVersion: "v1beta",
       httpOptions: {
+        timeout: 8e3,
+        retryOptions: {
+          attempts: 1
+        },
         headers: {
           "User-Agent": "aistudio-build"
         }
@@ -26660,19 +26696,18 @@ function getAudioAiClient() {
   return audioAiSingleton;
 }
 var ttsAudioCache = /* @__PURE__ */ new Map();
-var MAX_CACHE_ENTRIES = 60;
-function shapeIndonesianAirportScript(raw) {
-  const trimmed = raw.trim().replace(/\s+/g, " ");
-  return trimmed.replace(/^(Kepada\s+[^,]+),?\s+(agar\s+)/i, "$1, ... $2");
-}
-var AIRPORT_PA_STYLE = "Speak like a real, warm, experienced female airport public address announcer at Soekarno-Hatta International Airport Terminal 3 in Indonesia. Native Indonesian pronunciation with soft natural vowels, gentle smiling warmth, poised hospitality tone, unhurried steady tempo, natural breath pauses at commas, relaxed human intonation, NOT robotic, NOT news-anchor stiff, NOT monotone.";
+var MAX_CACHE_ENTRIES = 200;
+var rateLimitedUntilMs = 0;
+var RATE_LIMIT_COOLDOWN_MS = 10 * 60 * 1e3;
+var QUOTA_EXCEEDED_MESSAGE = "Kuota Voice Studio harian sudah habis (Free Tier: 10 permintaan/hari). Bel bandara tetap diputar agar suara konsisten tanpa suara AI kaku.";
+var AIRPORT_PA_STYLE = "Clear, warm, natural Indonesian female airport announcer at Soekarno-Hatta Terminal 3. Native Indonesian pronunciation with crisp vowels and natural word stress. Pronounce every Indonesian name smoothly as whole words, NEVER spell out individual letters. Calm, smiling hospitality tone, steady unhurried pace, gentle pause at the comma.";
 async function synthesizeVoiceStudioAnnouncement(params) {
-  const cleanText = params.text.trim().slice(0, 280);
-  if (!cleanText) {
+  const normalizedText = normalizeAnnouncementScript(params.text).slice(0, 280);
+  if (!normalizedText) {
     return { ok: false, status: 400, error: "Teks pengumuman tidak boleh kosong." };
   }
   const voiceName = params.voice && VALID_VOICES.has(params.voice) ? params.voice : "Zephyr";
-  const cacheKey = `${voiceName}::v2::${cleanText}`;
+  const cacheKey = `${voiceName}::v3::${normalizedText}`;
   const hit = ttsAudioCache.get(cacheKey);
   if (hit) {
     return {
@@ -26683,6 +26718,13 @@ async function synthesizeVoiceStudioAnnouncement(params) {
       modelUsed: hit.modelUsed
     };
   }
+  if (Date.now() < rateLimitedUntilMs) {
+    return {
+      ok: false,
+      status: 429,
+      error: QUOTA_EXCEEDED_MESSAGE
+    };
+  }
   const client = getAudioAiClient();
   if (!client) {
     return {
@@ -26691,14 +26733,34 @@ async function synthesizeVoiceStudioAnnouncement(params) {
       error: "GEMINI_API_KEY belum terkonfigurasi di server untuk Voice Studio."
     };
   }
-  const shapedScript = shapeIndonesianAirportScript(cleanText);
   const attempts = [
+    {
+      model: "gemini-3.8-flash-lite-tts",
+      input: [
+        {
+          type: "text",
+          text: normalizedText,
+          annotations: [
+            {
+              type: "speech_metadata",
+              style: AIRPORT_PA_STYLE
+            }
+          ]
+        }
+      ],
+      speech_config: [
+        {
+          language: "id-ID",
+          voice: voiceName
+        }
+      ]
+    },
     {
       model: "gemini-3.8-flash-tts",
       input: [
         {
           type: "text",
-          text: shapedScript,
+          text: normalizedText,
           annotations: [
             {
               type: "speech_metadata",
@@ -26716,41 +26778,26 @@ async function synthesizeVoiceStudioAnnouncement(params) {
           }
         ]
       }
-    },
-    {
-      model: "gemini-3.8-flash-lite-tts",
-      input: [
-        {
-          type: "text",
-          text: cleanText,
-          annotations: [
-            {
-              type: "speech_metadata",
-              style: AIRPORT_PA_STYLE
-            }
-          ]
-        }
-      ],
-      speech_config: [
-        {
-          language: "id-ID",
-          voice: voiceName
-        }
-      ]
     }
   ];
   let lastError = "Gagal menghasilkan audio Voice Studio.";
   for (const attempt of attempts) {
     try {
-      const interaction = await client.interactions.create({
-        model: attempt.model,
-        input: attempt.input,
-        response_format: { type: "audio" },
-        generation_config: {
-          speech_config: attempt.speech_config
+      const interaction = await client.interactions.create(
+        {
+          model: attempt.model,
+          input: attempt.input,
+          response_format: { type: "audio" },
+          generation_config: {
+            speech_config: attempt.speech_config
+          },
+          store: false
         },
-        store: false
-      });
+        {
+          retries: { strategy: "none" },
+          timeout_ms: 8e3
+        }
+      );
       const audio = interaction.output_audio;
       if (!audio?.data) {
         lastError = `Voice Studio (${attempt.model}) tidak mengembalikan data audio.`;
@@ -26774,7 +26821,23 @@ async function synthesizeVoiceStudioAnnouncement(params) {
         modelUsed: attempt.model
       };
     } catch (err) {
-      lastError = err instanceof Error ? err.message : lastError;
+      const msg = err instanceof Error ? err.message : lastError;
+      lastError = msg;
+      if (/429|rate limit|resource_exhausted|quota/i.test(msg)) {
+        rateLimitedUntilMs = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        return {
+          ok: false,
+          status: 429,
+          error: QUOTA_EXCEEDED_MESSAGE
+        };
+      }
+      if (/403|permission_denied|api_key_invalid|401/i.test(msg)) {
+        return {
+          ok: false,
+          status: 403,
+          error: "API Key Voice Studio tidak valid atau ditolak server."
+        };
+      }
     }
   }
   return { ok: false, status: 502, error: lastError };
@@ -27272,8 +27335,9 @@ function createApiHandler() {
           return;
         }
         if (role === "SMT") {
+          const normalizedEmpId = employeeId.toUpperCase();
           const smt = env2.db.smtMaster.find(
-            (s) => s.employeeId === employeeId && s.activeStatus === "ACTIVE"
+            (s) => s.employeeId === normalizedEmpId && s.activeStatus === "ACTIVE"
           );
           if (!smt) {
             sendJson(res, 404, { ok: false, error: "SMT tidak ditemukan atau tidak aktif." });
@@ -27283,24 +27347,117 @@ function createApiHandler() {
             sendJson(res, 400, { ok: false, error: "PIN SMT minimal 4 karakter." });
             return;
           }
-          const existingHash = env2.credentials.smtPinHashes[smt.employeeId];
-          if (!existingHash) {
-            const claimed = await mutateEnvelope(async (curr) => {
-              if (!curr.credentials.smtPinHashes[smt.employeeId]) {
-                curr.credentials.smtPinHashes[smt.employeeId] = hashPasscode(passcode);
-                return { envelope: curr, changed: true, result: true };
-              }
-              return { envelope: curr, changed: false, result: false };
+          const latitude = Number(body.latitude);
+          const longitude = Number(body.longitude);
+          const accuracyMeters = body.accuracyMeters !== void 0 && Number.isFinite(Number(body.accuracyMeters)) ? Math.round(Number(body.accuracyMeters)) : void 0;
+          const geo = evaluateStoreGeofence(
+            latitude,
+            longitude,
+            env2.db.settings.storeLatitude,
+            env2.db.settings.storeLongitude,
+            env2.db.settings.checkInRadiusMeters
+          );
+          if (!geo.validCoordinates) {
+            sendJson(res, 400, {
+              ok: false,
+              code: "GPS_REQUIRED",
+              error: `Absensi GPS wajib aktif saat login SMT di area ${env2.db.settings.storeName}. Klik "Ambil Lokasi GPS" lalu coba masuk lagi.`
             });
-            if (!claimed) {
-              sendJson(res, 409, {
-                ok: false,
-                error: "PIN SMT baru saja didaftarkan, silakan login ulang."
-              });
-              return;
+            return;
+          }
+          if (!geo.withinRadius) {
+            sendJson(res, 403, {
+              ok: false,
+              code: "OUT_OF_RANGE",
+              distanceMeters: geo.distanceMeters,
+              radiusMeters: geo.radiusMeters,
+              error: `Login & absensi ditolak: jarak Anda ${geo.distanceMeters} m dari ${env2.db.settings.storeName} (batas radius ${geo.radiusMeters} m).`
+            });
+            return;
+          }
+          const loginOut = await mutateEnvelope(async (curr) => {
+            const existingHash = curr.credentials.smtPinHashes[smt.employeeId];
+            if (!existingHash) {
+              curr.credentials.smtPinHashes[smt.employeeId] = hashPasscode(passcode);
+            } else if (!verifyPasscodeHash(passcode, existingHash)) {
+              return {
+                envelope: curr,
+                changed: false,
+                result: { ok: false, status: 401, error: "PIN SMT tidak valid." }
+              };
             }
-          } else if (!verifyPasscodeHash(passcode, existingHash)) {
-            sendJson(res, 401, { ok: false, error: "PIN SMT tidak valid." });
+            const wib = getWibParts(/* @__PURE__ */ new Date());
+            const opDate = curr.db.settings.operationalDate;
+            const existingQueue = curr.db.dailyQueue.find(
+              (q) => q.date === opDate && q.employeeId === smt.employeeId && q.queueStatus !== "OFFLINE"
+            );
+            const accNote = accuracyMeters !== void 0 ? `\xB1${accuracyMeters}m` : "n/a";
+            const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
+            if (existingQueue) {
+              curr.db.auditLog.unshift({
+                id: `AUD-${Date.now()}-LGN`,
+                timestamp: wib.isoWib,
+                user: smt.employeeId,
+                action: "GPS_LOGIN_CHECKIN_VERIFIED",
+                previousValue: `Status=${existingQueue.queueStatus}`,
+                newValue: `${smt.employeeId} login & terverifikasi di lokasi ${coordText}`
+              });
+              curr.db.stateVersion += 1;
+              return {
+                envelope: curr,
+                changed: true,
+                result: {
+                  ok: true,
+                  alreadyQueued: true,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). Anda sudah terdaftar di antrian (${existingQueue.queueStatus}).`,
+                  db: curr.db
+                }
+              };
+            }
+            const mutation = registerSmtToQueue(curr.db, {
+              employeeId: smt.employeeId,
+              actor: `GPS_LOGIN:${smt.employeeId}`
+            });
+            if (!mutation.ok || !mutation.data) {
+              return {
+                envelope: curr,
+                changed: !existingHash,
+                result: {
+                  ok: true,
+                  alreadyQueued: false,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). ${mutation.error || "Antrian belum dapat ditambahkan."}`,
+                  db: curr.db
+                }
+              };
+            }
+            mutation.db.auditLog.unshift({
+              id: `AUD-${Date.now()}-LGN`,
+              timestamp: wib.isoWib,
+              user: smt.employeeId,
+              action: "GPS_LOGIN_CHECKIN_REGISTERED",
+              previousValue: "UNREGISTERED",
+              newValue: `${smt.employeeId}#${mutation.data.queueNumber} @ ${coordText}`
+            });
+            curr.db = mutation.db;
+            return {
+              envelope: curr,
+              changed: true,
+              result: {
+                ok: true,
+                alreadyQueued: false,
+                distanceMeters: geo.distanceMeters,
+                radiusMeters: geo.radiusMeters,
+                checkInMessage: `Login & absen GPS berhasil (${geo.distanceMeters} m). Anda otomatis masuk antrian #${mutation.data.queueNumber}.`,
+                db: curr.db
+              }
+            };
+          });
+          if (!loginOut.ok) {
+            sendJson(res, loginOut.status, { ok: false, error: loginOut.error });
             return;
           }
           const token = signAuthToken({
@@ -27311,7 +27468,12 @@ function createApiHandler() {
           sendJson(res, 200, {
             ok: true,
             token,
-            user: { role: "SMT", displayName: smt.smtName, employeeId: smt.employeeId }
+            user: { role: "SMT", displayName: smt.smtName, employeeId: smt.employeeId },
+            alreadyQueued: loginOut.alreadyQueued,
+            distanceMeters: loginOut.distanceMeters,
+            radiusMeters: loginOut.radiusMeters,
+            checkInMessage: loginOut.checkInMessage,
+            snapshot: buildPublicSnapshot(loginOut.db, false)
           });
           return;
         }
