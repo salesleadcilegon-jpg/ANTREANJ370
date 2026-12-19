@@ -5,6 +5,7 @@ import {
   Clock,
   LocateFixed,
   Lock,
+  LogOut,
   MapPin,
   Pause,
   Play,
@@ -39,6 +40,7 @@ interface SmtOperationPanelProps {
   authUser: AuthSessionUser;
   onSnapshotUpdate: (next: PublicQueueSnapshot) => void;
   onRequireLogin: () => void;
+  onLogout: () => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -47,6 +49,7 @@ export function SmtOperationPanel({
   authUser,
   onSnapshotUpdate,
   onRequireLogin,
+  onLogout,
   onNotify,
 }: SmtOperationPanelProps) {
   const [txAmountInput, setTxAmountInput] = useState('');
@@ -311,14 +314,16 @@ export function SmtOperationPanel({
           </h1>
         </div>
 
-        <Button3D
-          variant="ghost"
-          size="sm"
-          onClick={onRequireLogin}
-          icon={<UserCheck className="w-4 h-4" />}
-        >
-          Ganti Akun ({currentSmt.employeeId})
-        </Button3D>
+        <div className="hidden sm:block">
+          <Button3D
+            variant="ghost"
+            size="sm"
+            onClick={onLogout}
+            icon={<LogOut className="w-4 h-4" />}
+          >
+            Keluar ({currentSmt.employeeId})
+          </Button3D>
+        </div>
       </div>
 
       {snapshot.settings.systemStatus !== 'OPEN' && (
@@ -359,7 +364,7 @@ export function SmtOperationPanel({
                 </div>
               </div>
 
-              <div className="text-right">
+              <div className="w-full sm:w-auto pt-3 sm:pt-0 border-t sm:border-t-0 border-[#233A2B]/12 text-left sm:text-right">
                 <div className="text-xs text-[#233A2B]/65">Status Saat Ini</div>
                 <div className="mt-1 text-lg font-bold text-[#233A2B]">
                   {activeSession
@@ -417,7 +422,7 @@ export function SmtOperationPanel({
             {/* Action Zone */}
             {!activeSession ? (
               <div className="pt-6 space-y-4">
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
                   <Button3D
                     variant="emerald"
                     size="lg"
@@ -430,6 +435,7 @@ export function SmtOperationPanel({
                     }
                     onClick={handleStartBuddy}
                     icon={<Play className="w-5 h-5" />}
+                    className="w-full sm:w-auto"
                   >
                     SEDANG BUDDY
                   </Button3D>
@@ -441,6 +447,7 @@ export function SmtOperationPanel({
                       loading={busyAction === 'PAUSE'}
                       onClick={() => handlePauseToggle('PAUSE')}
                       icon={<Pause className="w-4 h-4" />}
+                      className="w-full sm:w-auto"
                     >
                       PAUSE
                     </Button3D>
@@ -453,6 +460,7 @@ export function SmtOperationPanel({
                       loading={busyAction === 'RESUME'}
                       onClick={() => handlePauseToggle('RESUME')}
                       icon={<Play className="w-4 h-4" />}
+                      className="w-full sm:w-auto"
                     >
                       RESUME
                     </Button3D>

@@ -11,12 +11,82 @@ export interface AudioSettings {
   voicePersona: VoiceStudioPersona;
 }
 
+const AUDIO_PREFS_KEY = 'buddy_queue_audio_prefs_v1';
+
+export function loadSavedAudioPrefs(): Omit<AudioSettings, 'activated'> {
+  const defaults: Omit<AudioSettings, 'activated'> = {
+    announcementEnabled: true,
+    bellEnabled: true,
+    transitionSoundEnabled: true,
+    volume: 0.85,
+    voicePersona: 'Zephyr',
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(AUDIO_PREFS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<Omit<AudioSettings, 'activated'>>;
+    const voice: VoiceStudioPersona =
+      parsed.voicePersona === 'Kore' || parsed.voicePersona === 'Puck' || parsed.voicePersona === 'Zephyr'
+        ? parsed.voicePersona
+        : defaults.voicePersona;
+    return {
+      announcementEnabled:
+        typeof parsed.announcementEnabled === 'boolean'
+          ? parsed.announcementEnabled
+          : defaults.announcementEnabled,
+      bellEnabled: typeof parsed.bellEnabled === 'boolean' ? parsed.bellEnabled : defaults.bellEnabled,
+      transitionSoundEnabled:
+        typeof parsed.transitionSoundEnabled === 'boolean'
+          ? parsed.transitionSoundEnabled
+          : defaults.transitionSoundEnabled,
+      volume:
+        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+          ? Math.max(0.1, Math.min(1, parsed.volume))
+          : defaults.volume,
+      voicePersona: voice,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAudioPrefs(settings: AudioSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      AUDIO_PREFS_KEY,
+      JSON.stringify({
+        announcementEnabled: settings.announcementEnabled,
+        bellEnabled: settings.bellEnabled,
+        transitionSoundEnabled: settings.transitionSoundEnabled,
+        volume: settings.volume,
+        voicePersona: settings.voicePersona,
+      }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+interface QueuedAnnouncement {
+  eventId: string;
+  message: string;
+  settings: AudioSettings;
+  resolve: (result: { played: boolean; engine: 'voicestudio' | 'fallback' | 'skipped' }) => void;
+}
+
 class AnnouncementAudioEngine {
   private audioCtx: AudioContext | null = null;
-  private lastAnnouncedEventId: string | null = null;
+  private seenEventIds = new Set<string>();
   private clientWavCache = new Map<string, string>();
+  private decodedBufferCache = new Map<string, AudioBuffer>();
+  private inFlightFetches = new Map<string, Promise<string | null>>();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeHtmlAudio: HTMLAudioElement | null = null;
+  private playbackQueue: QueuedAnnouncement[] = [];
+  private isProcessingQueue = false;
+  private isPrewarming = false;
 
   private ensureAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -28,7 +98,7 @@ class AnnouncementAudioEngine {
       this.audioCtx = new AudioCtx();
     }
     if (this.audioCtx.state === 'suspended') {
-      void this.audioCtx.resume();
+      void this.audioCtx.resume().catch(() => {});
     }
     return this.audioCtx;
   }
@@ -37,8 +107,20 @@ class AnnouncementAudioEngine {
     if (typeof window === 'undefined') return false;
     try {
       const ctx = this.ensureAudioContext();
-      if (ctx && ctx.state === 'suspended') {
-        await ctx.resume();
+      if (ctx) {
+        if (ctx.state === 'suspended') {
+          await ctx.resume().catch(() => {});
+        }
+        // Play a 1-sample silent buffer to firmly unlock iOS/Android Chrome Web Audio
+        try {
+          const silent = ctx.createBuffer(1, 1, 22050);
+          const src = ctx.createBufferSource();
+          src.buffer = silent;
+          src.connect(ctx.destination);
+          src.start(0);
+        } catch {
+          // Ignore unlock errors
+        }
       }
       if (this.isSpeechSupported()) {
         window.speechSynthesis.getVoices();
@@ -51,6 +133,139 @@ class AnnouncementAudioEngine {
 
   public isSpeechSupported(): boolean {
     return typeof window !== 'undefined' && 'speechSynthesis' in window;
+  }
+
+  private buildCacheKey(message: string, voicePersona: VoiceStudioPersona): string {
+    return `${voicePersona}::${message.trim()}`;
+  }
+
+  private async fetchWithTimeout(
+    message: string,
+    voicePersona: VoiceStudioPersona,
+    timeoutMs: number,
+  ): Promise<string | null> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      // Call fetch directly with AbortController so stalled requests never hang playback
+      const resp = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: message, voice: voicePersona }),
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        audioBase64?: string;
+      };
+      return data.ok && data.audioBase64 ? data.audioBase64 : null;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  private async getOrFetchStudioWav(
+    message: string,
+    voicePersona: VoiceStudioPersona,
+  ): Promise<string | null> {
+    const cleanMsg = message.trim();
+    const key = this.buildCacheKey(cleanMsg, voicePersona);
+
+    const cached = this.clientWavCache.get(key);
+    if (cached) return cached;
+
+    const existingFlight = this.inFlightFetches.get(key);
+    if (existingFlight) return existingFlight;
+
+    const task = (async (): Promise<string | null> => {
+      // Attempt 1 (fast path 6.5s timeout), then Attempt 2 (retry once up to 8s) for reliability
+      let audioBase64 = await this.fetchWithTimeout(cleanMsg, voicePersona, 6500);
+      if (!audioBase64) {
+        audioBase64 = await this.fetchWithTimeout(cleanMsg, voicePersona, 8000);
+      }
+      if (!audioBase64) {
+        try {
+          const fallbackRes = await apiSynthesizeVoiceOver(cleanMsg, voicePersona);
+          if (fallbackRes.ok && fallbackRes.audioBase64) {
+            audioBase64 = fallbackRes.audioBase64;
+          }
+        } catch {
+          // Will fall back to Web Speech only if server TTS truly failed
+        }
+      }
+
+      if (audioBase64) {
+        if (this.clientWavCache.size >= 48) {
+          const first = this.clientWavCache.keys().next().value;
+          if (first) {
+            this.clientWavCache.delete(first);
+            this.decodedBufferCache.delete(first);
+          }
+        }
+        this.clientWavCache.set(key, audioBase64);
+        // Pre-decode AudioBuffer into RAM immediately for zero-latency playback
+        void this.decodeAndCacheBuffer(key, audioBase64);
+      }
+      return audioBase64;
+    })().finally(() => {
+      this.inFlightFetches.delete(key);
+    });
+
+    this.inFlightFetches.set(key, task);
+    return task;
+  }
+
+  private async decodeAndCacheBuffer(cacheKey: string, base64Wav: string): Promise<AudioBuffer | null> {
+    const existing = this.decodedBufferCache.get(cacheKey);
+    if (existing) return existing;
+    const ctx = this.ensureAudioContext();
+    if (!ctx) return null;
+    try {
+      const binary = atob(base64Wav);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const audioBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
+      this.decodedBufferCache.set(cacheKey, audioBuffer);
+      return audioBuffer;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Background pre-warmer: fetches and decodes WAV audio for the next upcoming SMTs in queue
+   * so pressing "SEDANG BUDDY" triggers instant, natural airport PA announcements with zero delay.
+   */
+  public async prewarmUpcoming(
+    smtNames: string[],
+    voicePersona: VoiceStudioPersona,
+  ): Promise<void> {
+    if (typeof window === 'undefined' || this.isPrewarming) return;
+    const uniqueNames = Array.from(
+      new Set(smtNames.map((n) => n.trim()).filter(Boolean)),
+    ).slice(0, 3);
+    if (uniqueNames.length === 0) return;
+
+    this.isPrewarming = true;
+    try {
+      for (const name of uniqueNames) {
+        const msg = `Kepada ${name}, agar bersiap untuk menyambut customer di entrance utama.`;
+        const key = this.buildCacheKey(msg, voicePersona);
+        if (!this.clientWavCache.has(key)) {
+          await this.getOrFetchStudioWav(msg, voicePersona);
+        } else if (!this.decodedBufferCache.has(key)) {
+          const wav = this.clientWavCache.get(key);
+          if (wav) await this.decodeAndCacheBuffer(key, wav);
+        }
+      }
+    } finally {
+      this.isPrewarming = false;
+    }
   }
 
   /**
@@ -67,7 +282,6 @@ class AnnouncementAudioEngine {
       try {
         const now = ctx.currentTime;
 
-        // Subtle airport/station concourse echo bus
         const masterGain = ctx.createGain();
         masterGain.gain.setValueAtTime(1, now);
         masterGain.connect(ctx.destination);
@@ -78,7 +292,7 @@ class AnnouncementAudioEngine {
         echoFilter.type = 'lowpass';
         echoFilter.frequency.setValueAtTime(1900, now);
         const echoFeedback = ctx.createGain();
-        echoFeedback.gain.setValueAtTime(0.26, now);
+        echoFeedback.gain.setValueAtTime(0.24, now);
 
         echoDelay.connect(echoFilter);
         echoFilter.connect(echoFeedback);
@@ -86,10 +300,10 @@ class AnnouncementAudioEngine {
         echoFilter.connect(masterGain);
 
         const notes = [
-          { freq: 659.25, start: 0.0, duration: 0.55 },   // E5
-          { freq: 830.61, start: 0.24, duration: 0.55 },  // G#5
-          { freq: 987.77, start: 0.48, duration: 0.62 },  // B5
-          { freq: 1318.51, start: 0.72, duration: 1.05 }, // E6
+          { freq: 659.25, start: 0.0, duration: 0.48 },   // E5
+          { freq: 830.61, start: 0.2, duration: 0.48 },   // G#5
+          { freq: 987.77, start: 0.4, duration: 0.54 },   // B5
+          { freq: 1318.51, start: 0.6, duration: 0.88 },  // E6
         ];
 
         const peak = Math.max(0.03, Math.min(0.45, volume * 0.34));
@@ -135,12 +349,13 @@ class AnnouncementAudioEngine {
           fundamental.start(now + n.start);
           harmonic2.start(now + n.start);
           harmonic3.start(now + n.start);
-          fundamental.stop(now + n.start + n.duration + 0.12);
-          harmonic2.stop(now + n.start + n.duration + 0.12);
-          harmonic3.stop(now + n.start + n.duration + 0.12);
+          fundamental.stop(now + n.start + n.duration + 0.1);
+          harmonic2.stop(now + n.start + n.duration + 0.1);
+          harmonic3.stop(now + n.start + n.duration + 0.1);
         }
 
-        window.setTimeout(resolve, 1650);
+        // Tighter handoff (~1.35s) so voice begins right as the 4th bell note resonates
+        window.setTimeout(resolve, 1350);
       } catch {
         resolve();
       }
@@ -207,76 +422,85 @@ class AnnouncementAudioEngine {
 
   /**
    * Plays natural Indonesian Voice Studio WAV audio through a subtle PA terminal hall filter.
+   * Uses pre-decoded AudioBuffer from RAM when available for zero-latency playback.
    */
-  private async playStudioWavBase64(base64Wav: string, volume: number): Promise<void> {
+  private async playStudioWav(
+    cacheKey: string,
+    base64Wav: string,
+    volume: number,
+  ): Promise<void> {
     this.stopCurrentVoicePlayback();
 
     const ctx = this.ensureAudioContext();
     if (ctx) {
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
       try {
-        const binary = atob(base64Wav);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
+        const audioBuffer =
+          this.decodedBufferCache.get(cacheKey) ??
+          (await this.decodeAndCacheBuffer(cacheKey, base64Wav));
+
+        if (audioBuffer) {
+          await new Promise<void>((resolve) => {
+            const source = ctx.createBufferSource();
+            source.buffer = audioBuffer;
+            this.activeVoiceSource = source;
+
+            const voiceGain = ctx.createGain();
+            voiceGain.gain.setValueAtTime(
+              Math.max(0.1, Math.min(1.3, volume * 1.08)),
+              ctx.currentTime,
+            );
+
+            // Natural Indonesian airport PA broadcast EQ: gentle low-cut + warm chest + airy clarity
+            const highpass = ctx.createBiquadFilter();
+            highpass.type = 'highpass';
+            highpass.frequency.setValueAtTime(105, ctx.currentTime);
+            highpass.Q.setValueAtTime(0.7, ctx.currentTime);
+
+            const warmLowMid = ctx.createBiquadFilter();
+            warmLowMid.type = 'peaking';
+            warmLowMid.frequency.setValueAtTime(240, ctx.currentTime);
+            warmLowMid.Q.setValueAtTime(1.1, ctx.currentTime);
+            warmLowMid.gain.setValueAtTime(2.2, ctx.currentTime);
+
+            const presence = ctx.createBiquadFilter();
+            presence.type = 'peaking';
+            presence.frequency.setValueAtTime(3100, ctx.currentTime);
+            presence.Q.setValueAtTime(1.2, ctx.currentTime);
+            presence.gain.setValueAtTime(1.8, ctx.currentTime);
+
+            const hallDelay = ctx.createDelay(0.5);
+            hallDelay.delayTime.setValueAtTime(0.085, ctx.currentTime);
+            const hallFilter = ctx.createBiquadFilter();
+            hallFilter.type = 'bandpass';
+            hallFilter.frequency.setValueAtTime(1350, ctx.currentTime);
+            hallFilter.Q.setValueAtTime(0.85, ctx.currentTime);
+            const hallGain = ctx.createGain();
+            hallGain.gain.setValueAtTime(0.085, ctx.currentTime);
+
+            source.connect(highpass);
+            highpass.connect(warmLowMid);
+            warmLowMid.connect(presence);
+            presence.connect(voiceGain);
+            voiceGain.connect(ctx.destination);
+
+            voiceGain.connect(hallDelay);
+            hallDelay.connect(hallFilter);
+            hallFilter.connect(hallGain);
+            hallGain.connect(ctx.destination);
+
+            source.onended = () => {
+              if (this.activeVoiceSource === source) {
+                this.activeVoiceSource = null;
+              }
+              resolve();
+            };
+            source.start(0);
+          });
+          return;
         }
-        const audioBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
-
-        await new Promise<void>((resolve) => {
-          const source = ctx.createBufferSource();
-          source.buffer = audioBuffer;
-          this.activeVoiceSource = source;
-
-          const voiceGain = ctx.createGain();
-          voiceGain.gain.setValueAtTime(Math.max(0.1, Math.min(1.3, volume * 1.08)), ctx.currentTime);
-
-          // Natural Indonesian airport PA broadcast EQ: gentle low-cut + warm chest + airy clarity
-          const highpass = ctx.createBiquadFilter();
-          highpass.type = 'highpass';
-          highpass.frequency.setValueAtTime(105, ctx.currentTime);
-          highpass.Q.setValueAtTime(0.7, ctx.currentTime);
-
-          const warmLowMid = ctx.createBiquadFilter();
-          warmLowMid.type = 'peaking';
-          warmLowMid.frequency.setValueAtTime(240, ctx.currentTime);
-          warmLowMid.Q.setValueAtTime(1.1, ctx.currentTime);
-          warmLowMid.gain.setValueAtTime(2.2, ctx.currentTime);
-
-          const presence = ctx.createBiquadFilter();
-          presence.type = 'peaking';
-          presence.frequency.setValueAtTime(3100, ctx.currentTime);
-          presence.Q.setValueAtTime(1.2, ctx.currentTime);
-          presence.gain.setValueAtTime(1.8, ctx.currentTime);
-
-          // Subtle terminal concourse ambiance (light 85ms echo so voice blends naturally with the chime)
-          const hallDelay = ctx.createDelay(0.5);
-          hallDelay.delayTime.setValueAtTime(0.085, ctx.currentTime);
-          const hallFilter = ctx.createBiquadFilter();
-          hallFilter.type = 'bandpass';
-          hallFilter.frequency.setValueAtTime(1350, ctx.currentTime);
-          hallFilter.Q.setValueAtTime(0.85, ctx.currentTime);
-          const hallGain = ctx.createGain();
-          hallGain.gain.setValueAtTime(0.085, ctx.currentTime);
-
-          source.connect(highpass);
-          highpass.connect(warmLowMid);
-          warmLowMid.connect(presence);
-          presence.connect(voiceGain);
-          voiceGain.connect(ctx.destination);
-
-          voiceGain.connect(hallDelay);
-          hallDelay.connect(hallFilter);
-          hallFilter.connect(hallGain);
-          hallGain.connect(ctx.destination);
-
-          source.onended = () => {
-            if (this.activeVoiceSource === source) {
-              this.activeVoiceSource = null;
-            }
-            resolve();
-          };
-          source.start();
-        });
-        return;
       } catch {
         // Fallback to HTMLAudioElement below if Web Audio decode fails
       }
@@ -333,67 +557,80 @@ class AnnouncementAudioEngine {
     });
   }
 
-  public async announceEvent(
+  private async processQueue(): Promise<void> {
+    if (this.isProcessingQueue) return;
+    this.isProcessingQueue = true;
+
+    try {
+      while (this.playbackQueue.length > 0) {
+        const item = this.playbackQueue.shift()!;
+        const { message, settings } = item;
+        const voicePersona: VoiceStudioPersona = settings.voicePersona || 'Zephyr';
+        const cacheKey = this.buildCacheKey(message, voicePersona);
+
+        // Kick off Voice Studio fetch in parallel with the station chime
+        const studioPromise = this.getOrFetchStudioWav(message, voicePersona);
+
+        if (settings.bellEnabled) {
+          await this.playServiceBell(settings.volume);
+        }
+
+        const studioWav = await studioPromise;
+        let engine: 'voicestudio' | 'fallback' = 'voicestudio';
+
+        if (studioWav) {
+          await this.playStudioWav(cacheKey, studioWav, settings.volume);
+        } else {
+          engine = 'fallback';
+          await this.speakFallbackIndonesian(message, settings.volume);
+        }
+
+        if (settings.transitionSoundEnabled) {
+          this.playTransitionChime(settings.volume);
+        }
+
+        item.resolve({ played: true, engine });
+      }
+    } finally {
+      this.isProcessingQueue = false;
+    }
+  }
+
+  public announceEvent(
     eventId: string,
     message: string,
     settings: AudioSettings,
     force = false,
   ): Promise<{ played: boolean; engine: 'voicestudio' | 'fallback' | 'skipped' }> {
     if (!settings.activated || !settings.announcementEnabled) {
-      return { played: false, engine: 'skipped' };
+      return Promise.resolve({ played: false, engine: 'skipped' });
     }
-    if (!force && this.lastAnnouncedEventId === eventId) {
-      return { played: false, engine: 'skipped' };
-    }
-
-    this.lastAnnouncedEventId = eventId;
-
-    // Fetch/cache natural Voice Studio WAV in parallel while playing the station chime
-    const voicePersona: VoiceStudioPersona = settings.voicePersona || 'Zephyr';
-    const cacheKey = `${voicePersona}::${message}`;
-    const studioPromise = (async (): Promise<string | null> => {
-      const cached = this.clientWavCache.get(cacheKey);
-      if (cached) return cached;
-      try {
-        const res = await apiSynthesizeVoiceOver(message, voicePersona);
-        if (res.ok && res.audioBase64) {
-          if (this.clientWavCache.size >= 40) {
-            const first = this.clientWavCache.keys().next().value;
-            if (first) this.clientWavCache.delete(first);
-          }
-          this.clientWavCache.set(cacheKey, res.audioBase64);
-          return res.audioBase64;
-        }
-      } catch {
-        // Fallback below if Voice Studio API is unavailable
-      }
-      return null;
-    })();
-
-    if (settings.bellEnabled) {
-      await this.playServiceBell(settings.volume);
+    if (!force && this.seenEventIds.has(eventId)) {
+      return Promise.resolve({ played: false, engine: 'skipped' });
     }
 
-    const studioWav = await studioPromise;
-    let engine: 'voicestudio' | 'fallback' = 'voicestudio';
-
-    if (studioWav) {
-      await this.playStudioWavBase64(studioWav, settings.volume);
-    } else {
-      engine = 'fallback';
-      await this.speakFallbackIndonesian(message, settings.volume);
+    this.seenEventIds.add(eventId);
+    if (this.seenEventIds.size > 120) {
+      const oldest = this.seenEventIds.values().next().value;
+      if (oldest) this.seenEventIds.delete(oldest);
     }
 
-    if (settings.transitionSoundEnabled) {
-      this.playTransitionChime(settings.volume);
+    // Limit backlog to 2 queued announcements so Display stays snappy & never repeats stale names
+    if (this.playbackQueue.length >= 2) {
+      const dropped = this.playbackQueue.shift();
+      dropped?.resolve({ played: false, engine: 'skipped' });
     }
 
-    return { played: true, engine };
+    return new Promise((resolve) => {
+      this.playbackQueue.push({ eventId, message, settings, resolve });
+      void this.processQueue();
+    });
   }
 
   public markSeenWithoutPlaying(eventId: string): void {
-    this.lastAnnouncedEventId = eventId;
+    this.seenEventIds.add(eventId);
   }
 }
 
 export const announcementEngine = new AnnouncementAudioEngine();
+

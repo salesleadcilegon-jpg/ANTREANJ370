@@ -3,23 +3,27 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
   LogIn,
-  Menu,
+  LogOut,
   MonitorPlay,
   RefreshCw,
   ShieldCheck,
   UserCheck,
-  X,
 } from 'lucide-react';
 import type { AuthSessionUser, PublicQueueSnapshot } from './types/buddyQueue';
-import { fetchSnapshot } from './services/apiClient';
-import { announcementEngine, type AudioSettings } from './features/announcements/announcementEngine';
+import { fetchSnapshot, loginWithRole, setAuthToken } from './services/apiClient';
+import {
+  announcementEngine,
+  loadSavedAudioPrefs,
+  saveAudioPrefs,
+  type AudioSettings,
+} from './features/announcements/announcementEngine';
 import { ShowroomIntro3D } from './components/ShowroomIntro3D';
 import { AuthModal } from './components/AuthModal';
 import { PublicQueueDisplay } from './pages/PublicQueueDisplay';
@@ -29,11 +33,25 @@ import { AdminConsole } from './pages/AdminConsole';
 
 type AppView = 'display' | 'smt' | 'dashboard' | 'admin';
 
-const NAV_ITEMS: Array<{ id: AppView; label: string; icon: typeof MonitorPlay }> = [
-  { id: 'display', label: '3D Display', icon: MonitorPlay },
-  { id: 'smt', label: 'Panel SMT', icon: UserCheck },
-  { id: 'dashboard', label: 'Dashboard', icon: BarChart3 },
-  { id: 'admin', label: 'Admin', icon: ShieldCheck },
+interface NavItem {
+  id: AppView;
+  label: string;
+  shortLabel: string;
+  icon: typeof MonitorPlay;
+}
+
+const PUBLIC_AND_ADMIN_NAV: NavItem[] = [
+  { id: 'display', label: '3D Display', shortLabel: 'Display', icon: MonitorPlay },
+  { id: 'smt', label: 'Panel SMT', shortLabel: 'SMT', icon: UserCheck },
+  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: BarChart3 },
+  { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: ShieldCheck },
+];
+
+// Dedicated SMT session navigation: strictly NO Admin menu or Admin login button
+const SMT_ONLY_NAV: NavItem[] = [
+  { id: 'smt', label: 'Panel SMT', shortLabel: 'Panel', icon: UserCheck },
+  { id: 'display', label: 'Antrian 3D', shortLabel: 'Antrian', icon: MonitorPlay },
+  { id: 'dashboard', label: 'Dashboard Saya', shortLabel: 'Performa', icon: BarChart3 },
 ];
 
 export default function App() {
@@ -47,7 +65,6 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<AppView>('display');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<PublicQueueSnapshot | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -58,18 +75,22 @@ export default function App() {
   });
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [audioSettings, setAudioSettings] = useState<AudioSettings>({
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => ({
     activated: false,
-    announcementEnabled: true,
-    bellEnabled: true,
-    transitionSoundEnabled: true,
-    volume: 0.85,
-    voicePersona: 'Zephyr',
-  });
+    ...loadSavedAudioPrefs(),
+  }));
 
   const audioSettingsRef = useRef(audioSettings);
   audioSettingsRef.current = audioSettings;
   const initialSnapshotLoadedRef = useRef(false);
+  const pollInFlightRef = useRef(false);
+  const consecutiveFailuresRef = useRef(0);
+
+  const isSmtSession = authUser.role === 'SMT';
+  const navItems = useMemo(
+    () => (isSmtSession ? SMT_ONLY_NAV : PUBLIC_AND_ADMIN_NAV),
+    [isSmtSession],
+  );
 
   const showToast = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -77,11 +98,27 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), 4200);
+    const id = window.setTimeout(() => setToast(null), 4000);
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  const consecutiveFailuresRef = useRef(0);
+  // Pre-warm natural airport Voice Studio audio for the next 3 waiting SMTs whenever active
+  const waitingNamesKey = useMemo(
+    () =>
+      snapshot?.waitingQueue
+        .slice(0, 3)
+        .map((q) => q.smtName)
+        .join('|') ?? '',
+    [snapshot?.waitingQueue],
+  );
+
+  useEffect(() => {
+    if (!audioSettings.activated || !audioSettings.announcementEnabled || !waitingNamesKey) return;
+    void announcementEngine.prewarmUpcoming(
+      waitingNamesKey.split('|'),
+      audioSettings.voicePersona,
+    );
+  }, [audioSettings.activated, audioSettings.announcementEnabled, audioSettings.voicePersona, waitingNamesKey]);
 
   const handleSnapshotIncoming = useCallback((next: PublicQueueSnapshot) => {
     consecutiveFailuresRef.current = 0;
@@ -103,15 +140,18 @@ export default function App() {
   }, []);
 
   const loadSnapshotNow = useCallback(async () => {
+    if (pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
     try {
       const snap = await fetchSnapshot();
       handleSnapshotIncoming(snap);
     } catch (err) {
       consecutiveFailuresRef.current += 1;
-      // Avoid flashing error notification banners on a single transient polling hiccup
       if (consecutiveFailuresRef.current >= 2) {
         setSyncError(err instanceof Error ? err.message : 'Koneksi sinkronisasi terputus.');
       }
+    } finally {
+      pollInFlightRef.current = false;
     }
   }, [handleSnapshotIncoming]);
 
@@ -122,14 +162,22 @@ export default function App() {
       await loadSnapshotNow();
     };
     void poll();
+    // Tight 1.5s guarded polling so voiceover reacts quickly when SMT presses "SEDANG BUDDY"
     const interval = window.setInterval(() => {
       void poll();
-    }, 3000);
+    }, 1500);
     return () => {
       active = false;
       window.clearInterval(interval);
     };
   }, [loadSnapshotNow]);
+
+  // Prevent SMT session from ever staying on the Admin view
+  useEffect(() => {
+    if (isSmtSession && activeView === 'admin') {
+      setActiveView('smt');
+    }
+  }, [isSmtSession, activeView]);
 
   const handleFinishIntro = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -139,7 +187,11 @@ export default function App() {
   }, []);
 
   const handleUpdateAudio = useCallback((patch: Partial<AudioSettings>) => {
-    setAudioSettings((prev) => ({ ...prev, ...patch }));
+    setAudioSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveAudioPrefs(next);
+      return next;
+    });
   }, []);
 
   const openLoginFor = useCallback((tab: 'SMT' | 'ADMIN' | 'DISPLAY') => {
@@ -150,10 +202,28 @@ export default function App() {
   const handleAuthenticated = useCallback(
     (user: AuthSessionUser) => {
       setAuthUser(user);
+      if (user.role === 'SMT') {
+        setActiveView('smt');
+      } else if (user.role === 'ADMIN') {
+        setActiveView('admin');
+      } else {
+        setActiveView('display');
+      }
       showToast('success', `Berhasil masuk sebagai ${user.displayName} (${user.role}).`);
     },
     [showToast],
   );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await loginWithRole({ role: 'DISPLAY' });
+    } catch {
+      setAuthToken(null);
+    }
+    setAuthUser({ role: 'DISPLAY', displayName: 'Public 3D Display' });
+    setActiveView('display');
+    showToast('success', 'Anda telah keluar dari sesi login.');
+  }, [showToast]);
 
   const desktopOffsetClass = sidebarCollapsed ? 'md:pl-[104px]' : 'md:pl-[256px]';
 
@@ -164,7 +234,7 @@ export default function App() {
     >
       {showIntro && <ShowroomIntro3D snapshot={snapshot} onComplete={handleFinishIntro} />}
 
-      {/* Desktop Floating Glassmorphism Left Sidebar (Deep Pine contrast rail over #EADBBF base) */}
+      {/* Desktop Floating Glassmorphism Left Sidebar */}
       <aside
         aria-label="Navigasi Utama"
         className={`hidden md:flex fixed left-4 top-4 bottom-4 z-30 flex-col justify-between rounded-3xl glass-sidebar p-3.5 transition-all duration-200 no-print ${
@@ -177,14 +247,14 @@ export default function App() {
             {!sidebarCollapsed && (
               <button
                 type="button"
-                onClick={() => setActiveView('display')}
+                onClick={() => setActiveView(isSmtSession ? 'smt' : 'display')}
                 className="text-left cursor-pointer"
               >
                 <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
                   BUDDY QUEUE
                 </div>
                 <div className="text-[11px] text-[#EADBBF]/65 whitespace-nowrap">
-                  Informa Cilegon Mall
+                  {isSmtSession ? `SMT · ${authUser.employeeId}` : 'Informa Cilegon Mall'}
                 </div>
               </button>
             )}
@@ -202,9 +272,9 @@ export default function App() {
             </button>
           </div>
 
-          {/* 4 Concise Nav Links (NO Denah Toko) */}
+          {/* Role-Specific Navigation */}
           <nav className="space-y-1.5">
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeView === item.id;
               return (
@@ -227,93 +297,80 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom Operator Auth Trigger */}
+        {/* Bottom Auth Action: Login (Public) vs Logout (SMT / Admin) */}
         <div className="pt-3 border-t border-[#EADBBF]/18">
-          <button
-            type="button"
-            onClick={() => openLoginFor(activeView === 'admin' ? 'ADMIN' : 'SMT')}
-            title="Masuk Operator"
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-[#16261B]/80 border border-[#EADBBF]/22 hover:border-[#FF3B1A]/75 text-xs font-bold text-[#EADBBF] transition-colors cursor-pointer whitespace-nowrap ${
-              sidebarCollapsed ? 'justify-center px-0' : ''
-            }`}
-          >
-            {authUser.role === 'DISPLAY' ? (
+          {authUser.role === 'DISPLAY' ? (
+            <button
+              type="button"
+              onClick={() => openLoginFor(activeView === 'admin' ? 'ADMIN' : 'SMT')}
+              title="Masuk Operator"
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-[#16261B]/80 border border-[#EADBBF]/22 hover:border-[#FF3B1A]/75 text-xs font-bold text-[#EADBBF] transition-colors cursor-pointer whitespace-nowrap ${
+                sidebarCollapsed ? 'justify-center px-0' : ''
+              }`}
+            >
               <LogIn className="w-4 h-4 text-[#FF3B1A] shrink-0" />
-            ) : (
-              <ShieldCheck className="w-4 h-4 text-[#FF3B1A] shrink-0" />
-            )}
-            {!sidebarCollapsed && (
-              <span className="truncate">
-                {authUser.role === 'DISPLAY'
-                  ? 'Masuk Operator'
-                  : `${authUser.role} · ${authUser.displayName.split(' ')[0]}`}
-              </span>
-            )}
-          </button>
+              {!sidebarCollapsed && <span className="truncate">Masuk Operator</span>}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              title={`Keluar (${authUser.displayName})`}
+              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-2xl bg-[#16261B]/80 border border-[#EADBBF]/22 hover:border-[#FF3B1A]/75 text-xs font-bold text-[#EADBBF] transition-colors cursor-pointer whitespace-nowrap ${
+                sidebarCollapsed ? 'justify-center px-0' : ''
+              }`}
+            >
+              <LogOut className="w-4 h-4 text-[#FF3B1A] shrink-0" />
+              {!sidebarCollapsed && (
+                <span className="truncate">
+                  Keluar · {authUser.displayName.split(' ')[0]}
+                </span>
+              )}
+            </button>
+          )}
         </div>
       </aside>
 
       {/* Mobile Floating Glass Top Bar */}
-      <header className="md:hidden sticky top-3 z-30 mx-3 mt-3 rounded-2xl glass-sidebar px-4 py-2.5 no-print">
-        <div className="flex items-center justify-between gap-3">
+      <header className="md:hidden sticky top-2.5 z-30 mx-3 mt-2.5 rounded-2xl glass-sidebar px-3.5 py-2.5 no-print">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setActiveView('display')}
-            className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap cursor-pointer"
+            onClick={() => setActiveView(isSmtSession ? 'smt' : 'display')}
+            className="text-left cursor-pointer min-w-0"
           >
-            BUDDY QUEUE
+            <div className="text-sm font-display font-extrabold tracking-tight text-[#EADBBF] truncate">
+              BUDDY QUEUE
+            </div>
+            <div className="text-[10px] text-[#EADBBF]/70 truncate">
+              {isSmtSession
+                ? `${authUser.displayName} · ${authUser.employeeId}`
+                : authUser.role === 'ADMIN'
+                  ? 'Mode Administrator'
+                  : 'Informa Cilegon Mall'}
+            </div>
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {authUser.role === 'DISPLAY' ? (
             <button
               type="button"
               onClick={() => openLoginFor(activeView === 'admin' ? 'ADMIN' : 'SMT')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FF3B1A] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FF3B1A] text-white text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
             >
-              {authUser.role === 'DISPLAY' ? (
-                <LogIn className="w-3.5 h-3.5" />
-              ) : (
-                <ShieldCheck className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {authUser.role === 'DISPLAY'
-                  ? 'Masuk'
-                  : authUser.displayName.split(' ')[0]}
-              </span>
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Masuk</span>
             </button>
-
+          ) : (
             <button
               type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="p-2 rounded-xl border border-[#EADBBF]/20 text-[#EADBBF] hover:bg-white/10 cursor-pointer"
-              aria-label="Toggle Menu Navigasi"
+              onClick={() => void handleLogout()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#16261B] border border-[#EADBBF]/25 text-[#EADBBF] text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
             >
-              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+              <LogOut className="w-3.5 h-3.5 text-[#FF3B1A]" />
+              <span>Keluar</span>
             </button>
-          </div>
+          )}
         </div>
-
-        {mobileMenuOpen && (
-          <nav className="mt-2.5 pt-2.5 border-t border-[#EADBBF]/15 flex flex-wrap gap-2">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveView(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
-                  activeView === item.id
-                    ? 'bg-[#FF3B1A] text-white'
-                    : 'bg-[#16261B] text-[#EADBBF]/85'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-        )}
       </header>
 
       {/* Persistent Sync Reconnect Notice (only shown after 2 consecutive failures) */}
@@ -334,8 +391,8 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content */}
-      <main className={`flex-1 transition-all duration-200 ${desktopOffsetClass}`}>
+      {/* Main Content (bottom padding on mobile keeps content clear of bottom tab bar) */}
+      <main className={`flex-1 transition-all duration-200 pb-24 ${activeView === 'display' ? 'md:pb-0' : 'md:pb-4'} ${desktopOffsetClass}`}>
         {!snapshot ? (
           <div className="min-h-[60vh] flex items-center justify-center px-6">
             <div className="text-center space-y-2 rounded-3xl glass-panel px-8 py-7">
@@ -360,10 +417,15 @@ export default function App() {
             authUser={authUser}
             onSnapshotUpdate={handleSnapshotIncoming}
             onRequireLogin={() => openLoginFor('SMT')}
+            onLogout={() => void handleLogout()}
             onNotify={showToast}
           />
         ) : activeView === 'dashboard' ? (
-          <AnalyticsDashboard snapshot={snapshot} />
+          <AnalyticsDashboard
+            snapshot={snapshot}
+            lockedEmployeeId={isSmtSession ? authUser.employeeId : undefined}
+            lockedEmployeeName={isSmtSession ? authUser.displayName : undefined}
+          />
         ) : (
           <AdminConsole
             snapshot={snapshot}
@@ -376,14 +438,40 @@ export default function App() {
         )}
       </main>
 
-      {/* Toast Notification */}
+      {/* Mobile Floating Glass Bottom Navigation Bar */}
+      <nav
+        aria-label="Navigasi Mobile"
+        className="md:hidden fixed bottom-2.5 left-3 right-3 z-30 rounded-2xl glass-sidebar px-2 py-1.5 flex items-center justify-around gap-1 no-print"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveView(item.id)}
+              className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold transition-colors cursor-pointer min-w-0 ${
+                active
+                  ? 'bg-[#FF3B1A] text-white shadow-sm'
+                  : 'text-[#EADBBF]/80 hover:text-[#EADBBF]'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate max-w-full">{item.shortLabel}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Toast Notification (top-right on desktop so it never covers WIB clock or bottom slots) */}
       <AnimatePresence>
         {toast && (
           <motion.div
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            className={`fixed bottom-6 right-6 z-50 max-w-sm rounded-2xl border px-4 py-3 text-sm font-medium shadow-2xl ${
+            className={`fixed bottom-24 md:bottom-auto md:top-5 left-4 right-4 md:left-auto md:right-6 z-50 md:max-w-sm rounded-2xl border px-4 py-3 text-xs sm:text-sm font-medium shadow-2xl ${
               toast.type === 'success'
                 ? 'bg-[#233A2B] border-[#EADBBF]/35 text-[#EADBBF]'
                 : 'bg-[#FFE4DE] border-[#FF3B1A]/70 text-[#7A1806]'
@@ -395,7 +483,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Auth Modal */}
+      {/* Auth Modal (opened only when logged out or clicking Login) */}
       <AuthModal
         open={authModalOpen}
         smtList={snapshot?.smtMaster ?? []}
@@ -407,3 +495,4 @@ export default function App() {
     </div>
   );
 }
+

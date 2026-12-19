@@ -22,6 +22,8 @@ import { SmtAvatar } from '../components/SmtAvatar';
 
 interface AnalyticsDashboardProps {
   snapshot: PublicQueueSnapshot;
+  lockedEmployeeId?: string;
+  lockedEmployeeName?: string;
 }
 
 const CHART_COLORS = ['#233A2B', '#FF3B1A', '#8F7A54', '#C8230B', '#4B6B56', '#B9A787'];
@@ -33,7 +35,12 @@ const TOOLTIP_STYLE = {
   fontSize: '12px',
 };
 
-export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
+export function AnalyticsDashboard({
+  snapshot,
+  lockedEmployeeId,
+  lockedEmployeeName,
+}: AnalyticsDashboardProps) {
+  const isPersonalMode = Boolean(lockedEmployeeId);
   const availableDates = useMemo(() => {
     const set = new Set<string>([snapshot.settings.operationalDate]);
     for (const s of snapshot.allSessions) set.add(s.date);
@@ -42,9 +49,10 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
   }, [snapshot]);
 
   const [dateFilter, setDateFilter] = useState<string>(snapshot.settings.operationalDate);
-  const [smtFilter, setSmtFilter] = useState<string>('ALL');
+  const [smtFilter, setSmtFilter] = useState<string>(lockedEmployeeId ?? 'ALL');
   const [entranceFilter, setEntranceFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const effectiveSmtFilter = lockedEmployeeId ?? smtFilter;
 
   const smtLookup = useMemo(
     () => new Map(snapshot.smtMaster.map((s) => [s.employeeId, s])),
@@ -54,22 +62,22 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
   const filteredSessions = useMemo(() => {
     return snapshot.allSessions.filter((s) => {
       if (dateFilter !== 'ALL' && s.date !== dateFilter) return false;
-      if (smtFilter !== 'ALL' && s.employeeId !== smtFilter) return false;
+      if (effectiveSmtFilter !== 'ALL' && s.employeeId !== effectiveSmtFilter) return false;
       if (entranceFilter !== 'ALL' && s.entrance !== entranceFilter) return false;
       if (statusFilter !== 'ALL' && s.transactionStatus !== statusFilter) return false;
       return true;
     });
-  }, [snapshot.allSessions, dateFilter, smtFilter, entranceFilter, statusFilter]);
+  }, [snapshot.allSessions, dateFilter, effectiveSmtFilter, entranceFilter, statusFilter]);
 
   const filteredTransactions = useMemo(() => {
     return snapshot.allTransactions.filter((t) => {
       if (dateFilter !== 'ALL' && t.date !== dateFilter) return false;
-      if (smtFilter !== 'ALL' && t.employeeId !== smtFilter) return false;
+      if (effectiveSmtFilter !== 'ALL' && t.employeeId !== effectiveSmtFilter) return false;
       if (entranceFilter !== 'ALL' && t.entrance !== entranceFilter) return false;
       if (statusFilter === 'NO_TRANSACTION') return false;
       return true;
     });
-  }, [snapshot.allTransactions, dateFilter, smtFilter, entranceFilter, statusFilter]);
+  }, [snapshot.allTransactions, dateFilter, effectiveSmtFilter, entranceFilter, statusFilter]);
 
   const kpis = useMemo(() => {
     const completed = filteredSessions.filter((s) => s.sessionStatus === 'COMPLETED');
@@ -116,11 +124,17 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
   const weeklyInsights = useMemo(
     () =>
       generateWeeklyInsights({
-        smtMaster: snapshot.smtMaster,
-        sessions: snapshot.allSessions,
-        transactions: snapshot.allTransactions,
+        smtMaster: isPersonalMode
+          ? snapshot.smtMaster.filter((s) => s.employeeId === lockedEmployeeId)
+          : snapshot.smtMaster,
+        sessions: isPersonalMode
+          ? snapshot.allSessions.filter((s) => s.employeeId === lockedEmployeeId)
+          : snapshot.allSessions,
+        transactions: isPersonalMode
+          ? snapshot.allTransactions.filter((t) => t.employeeId === lockedEmployeeId)
+          : snapshot.allTransactions,
       }),
-    [snapshot.smtMaster, snapshot.allSessions, snapshot.allTransactions],
+    [snapshot.smtMaster, snapshot.allSessions, snapshot.allTransactions, isPersonalMode, lockedEmployeeId],
   );
 
   // Per-SMT aggregated data for charts including CR%
@@ -143,7 +157,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
     >();
 
     for (const smt of snapshot.smtMaster.filter((s) => s.activeStatus === 'ACTIVE')) {
-      if (smtFilter !== 'ALL' && smt.employeeId !== smtFilter) continue;
+      if (effectiveSmtFilter !== 'ALL' && smt.employeeId !== effectiveSmtFilter) continue;
       map.set(smt.employeeId, {
         employeeId: smt.employeeId,
         name: smt.smtName.split(' ')[0],
@@ -198,7 +212,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         avgDurationMin: r.sessions > 0 ? Number((r.totalDurationMin / r.sessions).toFixed(1)) : 0,
       }))
       .sort((a, b) => b.totalSales - a.totalSales || b.crPercent - a.crPercent);
-  }, [snapshot.smtMaster, filteredSessions, filteredTransactions, smtFilter]);
+  }, [snapshot.smtMaster, filteredSessions, filteredTransactions, effectiveSmtFilter]);
 
   const ratioData = useMemo(() => {
     const successCount = filteredSessions.filter((s) => s.transactionStatus === 'SUCCESS').length;
@@ -271,10 +285,14 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
       <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#233A2B]/15">
         <div>
           <p className="text-xs font-bold text-[#FF3B1A] uppercase tracking-wider">
-            Dashboard Publik · Data Aktual Operasional
+            {isPersonalMode
+              ? `Dashboard Pribadi SMT · ${lockedEmployeeId}`
+              : 'Dashboard Publik · Data Aktual Operasional'}
           </p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-[#233A2B] tracking-tight">
-            Performa Harian, CR Transaksi &amp; Weekly Insight
+          <h1 className="text-xl sm:text-3xl font-bold text-[#233A2B] tracking-tight">
+            {isPersonalMode
+              ? `Performa & CR Pribadi ${lockedEmployeeName ?? lockedEmployeeId}`
+              : 'Performa Harian, CR Transaksi & Weekly Insight'}
           </h1>
         </div>
 
@@ -289,7 +307,11 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
       </div>
 
       {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 no-print">
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          isPersonalMode ? 'lg:grid-cols-3' : 'lg:grid-cols-4'
+        } gap-3 no-print`}
+      >
         <div>
           <label htmlFor="filter-date" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
             Tanggal Operasional
@@ -309,24 +331,26 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
           </select>
         </div>
 
-        <div>
-          <label htmlFor="filter-smt" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
-            Filter SMT
-          </label>
-          <select
-            id="filter-smt"
-            value={smtFilter}
-            onChange={(e) => setSmtFilter(e.target.value)}
-            className="w-full px-3 py-2 rounded-xl bg-[#FAF4E9] border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
-          >
-            <option value="ALL">Semua SMT</option>
-            {snapshot.smtMaster.map((s) => (
-              <option key={s.employeeId} value={s.employeeId}>
-                {s.smtName}
-              </option>
-            ))}
-          </select>
-        </div>
+        {!isPersonalMode && (
+          <div>
+            <label htmlFor="filter-smt" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
+              Filter SMT
+            </label>
+            <select
+              id="filter-smt"
+              value={smtFilter}
+              onChange={(e) => setSmtFilter(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-[#FAF4E9] border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+            >
+              <option value="ALL">Semua SMT</option>
+              {snapshot.smtMaster.map((s) => (
+                <option key={s.employeeId} value={s.employeeId}>
+                  {s.smtName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div>
           <label htmlFor="filter-entrance" className="block text-xs font-semibold text-[#233A2B]/75 mb-1">
@@ -370,7 +394,8 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
             {kpis.totalBuddy}
           </div>
           <div className="text-[11px] text-[#233A2B]/60 mt-0.5">
-            {kpis.completedBuddy} sesi selesai · {kpis.totalSmt} SMT aktif
+            {kpis.completedBuddy} sesi selesai ·{' '}
+            {isPersonalMode ? 'Sesi pribadi' : `${kpis.totalSmt} SMT aktif`}
           </div>
         </div>
 
@@ -417,10 +442,12 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
           </div>
         </div>
 
-        <div className="rounded-2xl glass-panel p-4 lg:col-span-2">
-          <div className="text-xs font-medium text-[#233A2B]/65">Top Sales Performer</div>
-          <div className="mt-1 text-base font-bold text-[#233A2B] truncate">{kpis.topPerformer}</div>
-        </div>
+        {!isPersonalMode && (
+          <div className="rounded-2xl glass-panel p-4 lg:col-span-2">
+            <div className="text-xs font-medium text-[#233A2B]/65">Top Sales Performer</div>
+            <div className="mt-1 text-base font-bold text-[#233A2B] truncate">{kpis.topPerformer}</div>
+          </div>
+        )}
       </div>
 
       {/* WEEKLY CASUAL INSIGHTS SECTION */}
@@ -433,7 +460,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
               {weeklyInsights.windowEndDate})
             </div>
             <h2 className="text-xl font-bold text-[#233A2B] mt-1">
-              Rangkuman Santai Tim Minggu Ini
+              {isPersonalMode ? 'Rangkuman Santai Minggu Ini' : 'Rangkuman Santai Tim Minggu Ini'}
             </h2>
             <p className="text-sm text-[#233A2B]/80 mt-1.5 leading-relaxed max-w-4xl">
               {weeklyInsights.headlineSummary}
@@ -468,7 +495,7 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className={`grid grid-cols-1 ${isPersonalMode ? '' : 'md:grid-cols-2'} gap-4`}>
           {weeklyInsights.smtInsights.map((item) => {
             const master = smtLookup.get(item.employeeId);
             return (
@@ -581,7 +608,9 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         {/* 3. Sales Performance & CR Ranking */}
         <div className="rounded-2xl glass-panel p-5">
           <h2 className="text-sm font-bold text-[#233A2B] mb-4">
-            3. Peringkat Performa, CR &amp; Value Penjualan
+            {isPersonalMode
+              ? '3. Ringkasan Performa & CR Pribadi'
+              : '3. Peringkat Performa, CR & Value Penjualan'}
           </h2>
           <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
             {smtChartData.map((row, idx) => (
@@ -773,8 +802,8 @@ export function AnalyticsDashboard({ snapshot }: AnalyticsDashboardProps) {
         </div>
       </div>
 
-      {/* Daily Reports Archive */}
-      {snapshot.dailyReports.length > 0 && (
+      {/* Daily Reports Archive (public/admin view only) */}
+      {!isPersonalMode && snapshot.dailyReports.length > 0 && (
         <div className="rounded-2xl glass-panel overflow-hidden">
           <div className="px-5 py-4 border-b border-[#233A2B]/14">
             <h2 className="text-sm font-bold text-[#233A2B] uppercase tracking-wide">

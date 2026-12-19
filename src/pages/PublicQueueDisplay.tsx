@@ -132,6 +132,10 @@ export function PublicQueueDisplay({
     if (snapshot.latestAnnouncement) {
       announcementEngine.markSeenWithoutPlaying(snapshot.latestAnnouncement.eventId);
     }
+    const upcomingNames = snapshot.waitingQueue.slice(0, 3).map((q) => q.smtName);
+    if (upcomingNames.length > 0) {
+      void announcementEngine.prewarmUpcoming(upcomingNames, audioSettings.voicePersona);
+    }
   };
 
   const handleTestAnnouncement = async () => {
@@ -153,7 +157,7 @@ export function PublicQueueDisplay({
   };
 
   return (
-    <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between px-4 sm:px-7 py-5 pointer-events-none">
+    <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between px-4 sm:px-7 pt-4 sm:pt-5 pb-4 sm:pb-5 pointer-events-none">
       {/* Interactive 3D Moving SMT Photo Cards Stage */}
       <QueueStage3D
         cards={cards3d}
@@ -286,10 +290,10 @@ export function PublicQueueDisplay({
       </div>
 
       {/* Mobile Unobstructed 3D Stage Window so moving 3D SMT photo cards remain visible above cards */}
-      <div className="lg:hidden min-h-[290px] pointer-events-none" aria-hidden="true" />
+      <div className="lg:hidden min-h-[160px] sm:min-h-[220px] pointer-events-none" aria-hidden="true" />
 
       {/* Middle Zone: Keep Center 3D Photo Cards Unobstructed + Compact Right Queue Rail */}
-      <div className="relative z-10 my-4 flex flex-col lg:flex-row items-end lg:items-center justify-between gap-5 flex-1">
+      <div className="relative z-10 my-3 sm:my-4 flex flex-col lg:flex-row items-end lg:items-center justify-between gap-4 sm:gap-5 flex-1">
         {/* Bottom-Left Compact Spotlight Readout */}
         <div className="pointer-events-auto w-full lg:w-80 self-end">
           {spotlightSmt ? (
@@ -397,8 +401,8 @@ export function PublicQueueDisplay({
       </div>
 
       {/* BOTTOM: Entrance 1 (2 slots), Entrance 2 (1 slot), Active Buddy Count, WIB Clock */}
-      <div className="relative z-10 pointer-events-auto grid grid-cols-1 md:grid-cols-12 gap-3.5 items-stretch">
-        <div className="md:col-span-9 grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+      <div className="relative z-10 pointer-events-auto grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch">
+        <div className="xl:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-3.5 min-w-0">
           {ROTATION_ORDER.map((slotCode) => {
             const active = occupiedSlotMap.get(slotCode);
             const isNext = nextSlot === slotCode;
@@ -410,7 +414,7 @@ export function PublicQueueDisplay({
             return (
               <div
                 key={slotCode}
-                className={`rounded-2xl border p-3.5 transition-colors backdrop-blur-md shadow-sm ${
+                className={`rounded-2xl border p-3.5 transition-colors backdrop-blur-md shadow-sm min-w-0 ${
                   active
                     ? 'bg-[#FFE4DE]/95 border-[#FF3B1A]/75'
                     : isNext
@@ -418,28 +422,28 @@ export function PublicQueueDisplay({
                       : 'bg-[#FAF4E9]/92 border-[#233A2B]/15'
                 }`}
               >
-                <div className="flex items-center justify-between text-xs mb-1">
+                <div className="flex items-center justify-between gap-2 text-xs mb-1">
                   <span
-                    className={`font-mono-tabular font-bold ${
+                    className={`font-mono-tabular font-bold shrink-0 ${
                       isNext && !active ? 'text-[#EADBBF]' : 'text-[#233A2B]'
                     }`}
                   >
                     {slotCode}
                   </span>
                   <span
-                    className={
+                    className={`text-[11px] truncate ${
                       active
                         ? 'text-[#B8250D] font-bold'
                         : isNext
                           ? 'text-[#FF3B1A] font-bold'
                           : 'text-[#233A2B]/55 font-semibold'
-                    }
+                    }`}
                   >
                     {active ? 'SEDANG BUDDY' : isNext ? 'ROTASI NEXT' : 'STANDBY'}
                   </span>
                 </div>
                 <div
-                  className={`text-[11px] mb-1.5 ${
+                  className={`text-[11px] mb-1.5 truncate ${
                     isNext && !active ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/65'
                   }`}
                 >
@@ -457,7 +461,7 @@ export function PublicQueueDisplay({
                   </div>
                 ) : (
                   <div
-                    className={`pt-1.5 border-t text-[11px] ${
+                    className={`pt-1.5 border-t text-[11px] truncate ${
                       isNext
                         ? 'border-[#EADBBF]/20 text-[#EADBBF]/85'
                         : 'border-[#233A2B]/10 text-[#233A2B]/70'
@@ -471,18 +475,18 @@ export function PublicQueueDisplay({
           })}
         </div>
 
-        <div className="md:col-span-3 rounded-2xl glass-panel p-3.5 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-xs text-[#233A2B]/75">
+        <div className="xl:col-span-4 rounded-2xl glass-panel p-3.5 flex flex-col justify-between min-w-0">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#233A2B]/75">
             <span className="font-medium">Buddy Aktif</span>
-            <span className="font-mono-tabular font-bold text-[#FF3B1A]">
+            <span className="font-mono-tabular font-bold text-[#FF3B1A] shrink-0">
               {snapshot.activeSessions.length} / 3 Slot
             </span>
           </div>
-          <div className="my-1.5 flex items-center gap-2 text-xl font-bold font-mono-tabular text-[#233A2B]">
+          <div className="my-1.5 flex items-center gap-2 text-lg sm:text-xl font-bold font-mono-tabular text-[#233A2B] whitespace-nowrap">
             <Clock className="w-4 h-4 text-[#FF3B1A] shrink-0" />
             <span>{clockWib.time} WIB</span>
           </div>
-          <div className="text-[11px] text-[#233A2B]/65 font-mono-tabular">
+          <div className="text-[11px] text-[#233A2B]/65 font-mono-tabular truncate">
             {clockWib.date} · Tutup {snapshot.settings.closingTimeWib} WIB
           </div>
         </div>
