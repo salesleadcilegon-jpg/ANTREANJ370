@@ -268,20 +268,41 @@ export async function apiNewOperationalDay(): Promise<PublicQueueSnapshot> {
   return res.snapshot;
 }
 
+export type StudioVoiceId =
+  | 'id-ID-GadisNeural'
+  | 'id-ID-ArdiNeural'
+  | 'cartesia-galang'
+  | 'cartesia-siti';
+
 export async function apiSynthesizeVoiceOver(
   text: string,
-  voice: 'Zephyr' | 'Kore' | 'Puck' = 'Zephyr',
-): Promise<{ ok: boolean; audioBase64: string; mimeType: string; cached: boolean; modelUsed?: string }> {
-  return apiFetch<{
-    ok: boolean;
-    audioBase64: string;
-    mimeType: string;
-    cached: boolean;
-    modelUsed?: string;
-  }>('/api/tts', {
+  voice: StudioVoiceId = 'id-ID-GadisNeural',
+): Promise<{
+  ok: boolean;
+  audioBuffer: ArrayBuffer;
+  mimeType: string;
+  voiceUsed: string;
+  providerUsed: string;
+  cached: boolean;
+}> {
+  const resp = await fetch('/api/tts', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice }),
   });
+  if (!resp.ok) {
+    const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errPayload.error || `Gagal memuat audio TTS (${resp.status}).`);
+  }
+  const audioBuffer = await resp.arrayBuffer();
+  return {
+    ok: true,
+    audioBuffer,
+    mimeType: resp.headers.get('Content-Type') || 'audio/mpeg',
+    voiceUsed: resp.headers.get('X-TTS-Voice') || voice,
+    providerUsed: resp.headers.get('X-TTS-Provider') || 'edge-tts',
+    cached: resp.headers.get('X-TTS-Cache') === 'HIT',
+  };
 }
 
 export async function apiGetSheetsInfo(): Promise<{

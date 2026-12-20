@@ -261,9 +261,14 @@ export function PublicQueueDisplay({
                 aria-label="Pilih Karakter Suara Bandara"
                 className="px-2 py-1 rounded-lg bg-white border border-[#233A2B]/20 text-[11px] font-semibold text-[#233A2B] cursor-pointer focus:outline-none focus:border-[#FF3B1A]"
               >
-                <option value="Zephyr">Bandara Lembut</option>
-                <option value="Kore">Terminal Hangat</option>
-                <option value="Puck">Host Santai</option>
+                <optgroup label="Microsoft Edge TTS">
+                  <option value="id-ID-GadisNeural">Gadis (Bandara)</option>
+                  <option value="id-ID-ArdiNeural">Ardi (Natural)</option>
+                </optgroup>
+                <optgroup label="Cartesia Sonic">
+                  <option value="cartesia-galang">Galang (Sonic)</option>
+                  <option value="cartesia-siti">Siti (Sonic)</option>
+                </optgroup>
               </select>
 
               <button

@@ -192,23 +192,27 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Natural Voice Studio TTS
+      // Natural Voice Studio TTS (Microsoft Edge Neural MP3 — unlimited, zero 10x quota)
       if (method === 'POST' && pathname === '/api/tts') {
         const body = await readJsonBody(req);
         const text = typeof body.text === 'string' ? body.text : '';
-        const voice = typeof body.voice === 'string' ? body.voice : 'Zephyr';
+        const voice =
+          typeof body.voice === 'string' && body.voice.trim()
+            ? body.voice.trim()
+            : 'id-ID-GadisNeural';
         const result = await synthesizeVoiceStudioAnnouncement({ text, voice });
         if (!result.ok) {
           sendJson(res, result.status, { ok: false, error: result.error });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          audioBase64: result.audioBase64,
-          mimeType: result.mimeType,
-          cached: result.cached,
-          modelUsed: result.modelUsed,
-        });
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Content-Length', String(result.audioBuffer.length));
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('X-TTS-Provider', result.provider);
+        res.setHeader('X-TTS-Voice', result.voiceUsed);
+        res.setHeader('X-TTS-Cache', result.cached ? 'HIT' : 'MISS');
+        res.end(result.audioBuffer);
         return;
       }
 
