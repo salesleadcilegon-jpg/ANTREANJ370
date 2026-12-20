@@ -1,40 +1,70 @@
+import { GoogleGenAI } from '@google/genai/web';
 import { EdgeTTS } from 'node-edge-tts';
 import {
   buildStationAnnouncementText,
   normalizeAnnouncementScript,
 } from '../utils/voiceText';
+import { getWibParts } from '../utils/wibTime';
 
-export type StudioVoiceId =
-  | 'id-ID-GadisNeural'
-  | 'id-ID-ArdiNeural'
-  | 'cartesia-galang'
-  | 'cartesia-siti';
+export type StudioVoiceId = 'gemini-airport' | 'id-ID-GadisNeural' | 'id-ID-ArdiNeural';
 
-export type TtsProvider = 'edge-tts' | 'cartesia-sonic';
+export type TtsProvider = 'gemini-studio' | 'edge-tts';
 
-export const DEFAULT_STUDIO_VOICE: StudioVoiceId = 'id-ID-GadisNeural';
+export const DEFAULT_STUDIO_VOICE: StudioVoiceId = 'gemini-airport';
+export const MAX_GEMINI_DAILY_CREDITS = 10;
 
 const EDGE_OUTPUT_FORMAT = 'audio-24khz-48kbitrate-mono-mp3';
-const CARTESIA_API_BASE = 'https://api.cartesia.ai';
-const CARTESIA_API_VERSION = '2026-08-14';
-const DEFAULT_CARTESIA_MODEL = 'sonic-3.6';
+const AIRPORT_PA_STYLE =
+  'Clear, warm, natural Indonesian female airport announcer at Soekarno-Hatta Terminal 3. Native Indonesian pronunciation with crisp vowels and natural word stress. Pronounce every Indonesian name smoothly as whole words, NEVER spell out individual letters. Calm, smiling hospitality tone, steady unhurried pace, gentle pause at the comma.';
+
+let audioAiSingleton: GoogleGenAI | null = null;
+let lastKeySignature = '';
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!audioAiSingleton || lastKeySignature !== apiKey) {
+    lastKeySignature = apiKey;
+    audioAiSingleton = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        timeout: 8000,
+        retryOptions: {
+          attempts: 1,
+        },
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return audioAiSingleton;
+}
+
+// Daily WIB Gemini credit tracking (max 10/day on Free Tier; auto-falls back to GadisNeural)
+let creditDateWib = '';
+let geminiCallsUsedToday = 0;
+let geminiExhaustedToday = false;
+
+function refreshDailyCreditWindow(): void {
+  const today = getWibParts(new Date()).date;
+  if (creditDateWib !== today) {
+    creditDateWib = today;
+    geminiCallsUsedToday = 0;
+    geminiExhaustedToday = false;
+  }
+}
+
+export function getGeminiCreditsRemaining(): number {
+  refreshDailyCreditWindow();
+  if (geminiExhaustedToday) return 0;
+  if (!process.env.GEMINI_API_KEY?.trim()) return 0;
+  return Math.max(0, MAX_GEMINI_DAILY_CREDITS - geminiCallsUsedToday);
+}
 
 export function resolveStudioVoice(rawVoice?: string): StudioVoiceId {
   const normalized = (rawVoice || '').trim().toLowerCase();
-  if (
-    normalized === 'cartesia-galang' ||
-    normalized === 'galang' ||
-    normalized === 'galangid'
-  ) {
-    return 'cartesia-galang';
-  }
-  if (
-    normalized === 'cartesia-siti' ||
-    normalized === 'siti' ||
-    normalized === 'sitiid'
-  ) {
-    return 'cartesia-siti';
-  }
   if (
     normalized === 'id-id-ardineural' ||
     normalized === 'ardi' ||
@@ -44,22 +74,174 @@ export function resolveStudioVoice(rawVoice?: string): StudioVoiceId {
   ) {
     return 'id-ID-ArdiNeural';
   }
-  return 'id-ID-GadisNeural';
+  if (normalized === 'id-id-gadisneural' || normalized === 'gadis') {
+    return 'id-ID-GadisNeural';
+  }
+  if (
+    normalized === 'gemini-airport' ||
+    normalized === 'bandara' ||
+    normalized === 'zephyr' ||
+    normalized === 'kore'
+  ) {
+    return 'gemini-airport';
+  }
+  return DEFAULT_STUDIO_VOICE;
 }
 
-interface CachedMp3Entry {
+interface CachedAudioEntry {
   audioBuffer: Buffer;
-  mimeType: 'audio/mpeg';
+  mimeType: string;
   voiceUsed: StudioVoiceId;
   provider: TtsProvider;
 }
 
-const ttsAudioCache = new Map<string, CachedMp3Entry>();
-const cartesiaVoiceUuidCache = new Map<'galang' | 'siti', string>();
+const ttsAudioCache = new Map<string, CachedAudioEntry>();
 const MAX_CACHE_ENTRIES = 250;
 
 export function formatNaturalStationAnnouncement(smtName: string): string {
   return buildStationAnnouncementText(smtName);
+}
+
+function cachePut(key: string, entry: CachedAudioEntry): void {
+  if (ttsAudioCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (oldestKey) ttsAudioCache.delete(oldestKey);
+  }
+  ttsAudioCache.set(key, entry);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function synthesizeViaGeminiAirport(
+  text: string,
+): Promise<
+  | { ok: true; audioBuffer: Buffer; mimeType: string }
+  | { ok: false; quotaExhausted: boolean; error: string }
+> {
+  refreshDailyCreditWindow();
+  if (geminiExhaustedToday || geminiCallsUsedToday >= MAX_GEMINI_DAILY_CREDITS) {
+    return {
+      ok: false,
+      quotaExhausted: true,
+      error: 'Kuota suara Bandara Halus (10x/hari) sudah habis — otomatis beralih ke Gadis.',
+    };
+  }
+
+  const client = getGeminiClient();
+  if (!client) {
+    return {
+      ok: false,
+      quotaExhausted: true,
+      error: 'Suara Bandara Halus belum memiliki API Key — otomatis menggunakan Gadis.',
+    };
+  }
+
+  const attempts: Array<{ model: string; input: unknown; speech_config: unknown }> = [
+    {
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: AIRPORT_PA_STYLE,
+            },
+          ],
+        },
+      ],
+      speech_config: [
+        {
+          language: 'id-ID',
+          voice: 'Zephyr',
+        },
+      ],
+    },
+    {
+      model: 'gemini-3.8-flash-tts',
+      input: [
+        {
+          type: 'text',
+          text,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              speaker: 'Announcer',
+              style: AIRPORT_PA_STYLE,
+            },
+          ],
+        },
+      ],
+      speech_config: {
+        speakers: [
+          {
+            speaker: 'Announcer',
+            voice: 'Zephyr',
+          },
+        ],
+      },
+    },
+  ];
+
+  let lastError = 'Gagal menghasilkan audio Gemini Airport.';
+  for (const attempt of attempts) {
+    try {
+      const interaction = await client.interactions.create(
+        {
+          model: attempt.model,
+          input: attempt.input as never,
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: attempt.speech_config as never,
+          },
+          store: false,
+        },
+        {
+          retries: { strategy: 'none' },
+          timeout_ms: 8000,
+        } as never,
+      );
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        lastError = `Gemini TTS (${attempt.model}) tidak mengembalikan data audio.`;
+        continue;
+      }
+
+      geminiCallsUsedToday += 1;
+      const mimeType = audio.mime_type || 'audio/wav';
+      const audioBuffer = Buffer.from(audio.data, 'base64');
+      if (audioBuffer.length === 0) {
+        lastError = 'Buffer audio Gemini kosong.';
+        continue;
+      }
+      return { ok: true, audioBuffer, mimeType };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : lastError;
+      lastError = msg;
+      if (/429|rate limit|resource_exhausted|quota/i.test(msg)) {
+        geminiExhaustedToday = true;
+        return {
+          ok: false,
+          quotaExhausted: true,
+          error: 'Kuota suara Bandara Halus (10x/hari) sudah habis — otomatis beralih ke Gadis.',
+        };
+      }
+      if (/403|permission_denied|api_key_invalid|401/i.test(msg)) {
+        geminiExhaustedToday = true;
+        return {
+          ok: false,
+          quotaExhausted: true,
+          error: 'API Key Gemini ditolak — otomatis beralih ke Gadis.',
+        };
+      }
+    }
+  }
+
+  return { ok: false, quotaExhausted: false, error: lastError };
 }
 
 async function synthesizeViaEdgeOnce(
@@ -88,265 +270,30 @@ async function synthesizeViaEdgeOnce(
   return mp3;
 }
 
-interface CartesiaVoiceItem {
-  id?: string;
-  name?: string;
-  language?: string;
-}
-
-function getCartesiaHeaders(apiKey: string, includeJsonContentType = false): Record<string, string> {
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey}`,
-    'X-API-Key': apiKey,
-    'Cartesia-Version': CARTESIA_API_VERSION,
-  };
-  if (includeJsonContentType) {
-    headers['Content-Type'] = 'application/json';
-  }
-  return headers;
-}
-
-async function resolveCartesiaVoiceUuid(
-  target: 'galang' | 'siti',
-  apiKey: string,
-): Promise<string> {
-  const envOverride =
-    target === 'galang'
-      ? process.env.CARTESIA_VOICE_GALANG_ID?.trim()
-      : process.env.CARTESIA_VOICE_SITI_ID?.trim();
-  if (envOverride) {
-    cartesiaVoiceUuidCache.set(target, envOverride);
-    return envOverride;
-  }
-
-  const cached = cartesiaVoiceUuidCache.get(target);
-  if (cached) return cached;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const url = new URL(`${CARTESIA_API_BASE}/voices`);
-    url.searchParams.set('limit', '100');
-    url.searchParams.set('q', target);
-
-    const resp = await fetch(url.toString(), {
-      method: 'GET',
-      headers: getCartesiaHeaders(apiKey),
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      // Fallback: try unfiltered /voices list
-      const allResp = await fetch(`${CARTESIA_API_BASE}/voices`, {
-        method: 'GET',
-        headers: getCartesiaHeaders(apiKey),
-        signal: controller.signal,
-      });
-      if (!allResp.ok) {
-        const errBody = await allResp.text().catch(() => '');
-        throw new Error(
-          `Gagal mengambil daftar suara Cartesia (${allResp.status}): ${errBody.slice(0, 140)}`,
-        );
-      }
-      const rawAll = (await allResp.json()) as CartesiaVoiceItem[] | { data?: CartesiaVoiceItem[] };
-      const allList = Array.isArray(rawAll) ? rawAll : Array.isArray(rawAll.data) ? rawAll.data : [];
-      const foundAll = pickCartesiaVoiceMatch(allList, target);
-      if (foundAll) {
-        cartesiaVoiceUuidCache.set(target, foundAll);
-        return foundAll;
-      }
-      throw new Error(
-        `Suara Cartesia "${target}" tidak ditemukan di library akun Anda. Isi CARTESIA_VOICE_${target.toUpperCase()}_ID di env server jika memakai ID khusus.`,
-      );
-    }
-
-    const raw = (await resp.json()) as CartesiaVoiceItem[] | { data?: CartesiaVoiceItem[] };
-    const list = Array.isArray(raw) ? raw : Array.isArray(raw.data) ? raw.data : [];
-    const matched = pickCartesiaVoiceMatch(list, target);
-    if (!matched) {
-      throw new Error(
-        `Suara Cartesia "${target}" tidak ditemukan. Isi CARTESIA_VOICE_${target.toUpperCase()}_ID di env server.`,
-      );
-    }
-    cartesiaVoiceUuidCache.set(target, matched);
-    return matched;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function pickCartesiaVoiceMatch(list: CartesiaVoiceItem[], target: 'galang' | 'siti'): string | null {
-  const exactIndonesian = list.find((v) => {
-    const name = (v.name || '').toLowerCase();
-    const lang = (v.language || '').toLowerCase();
-    return Boolean(v.id) && lang.startsWith('id') && name.includes(target);
-  });
-  if (exactIndonesian?.id) return exactIndonesian.id;
-
-  const byName = list.find((v) => {
-    const name = (v.name || '').toLowerCase();
-    return Boolean(v.id) && name.includes(target);
-  });
-  return byName?.id ?? null;
-}
-
-async function synthesizeViaCartesiaOnce(
-  text: string,
-  target: 'galang' | 'siti',
-  apiKey: string,
-): Promise<Buffer> {
-  const voiceId = await resolveCartesiaVoiceUuid(target, apiKey);
-  const modelId = process.env.CARTESIA_MODEL_ID?.trim() || DEFAULT_CARTESIA_MODEL;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  try {
-    const resp = await fetch(`${CARTESIA_API_BASE}/tts/bytes`, {
-      method: 'POST',
-      headers: getCartesiaHeaders(apiKey, true),
-      body: JSON.stringify({
-        model_id: modelId,
-        transcript: text,
-        language: 'id',
-        voice: {
-          mode: 'id',
-          id: voiceId,
-        },
-        output_format: {
-          container: 'mp3',
-          encoding: 'mp3',
-          sample_rate: 44100,
-        },
-      }),
-      signal: controller.signal,
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`Cartesia Sonic error (${resp.status}): ${errText.slice(0, 180)}`);
-    }
-
-    const arrayBuf = await resp.arrayBuffer();
-    const mp3 = Buffer.from(arrayBuf);
-    if (mp3.length === 0) {
-      throw new Error('Cartesia Sonic tidak mengembalikan data audio MP3.');
-    }
-    return mp3;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export async function synthesizeVoiceStudioAnnouncement(params: {
-  text: string;
-  voice?: string;
-}): Promise<
-  | {
-      ok: true;
-      audioBuffer: Buffer;
-      mimeType: 'audio/mpeg';
-      cached: boolean;
-      voiceUsed: StudioVoiceId;
-      provider: TtsProvider;
-    }
+async function synthesizeWithEdgeFallback(
+  normalizedText: string,
+  voice: 'id-ID-GadisNeural' | 'id-ID-ArdiNeural',
+): Promise<
+  | { ok: true; audioBuffer: Buffer; mimeType: 'audio/mpeg'; cached: boolean }
   | { ok: false; status: number; error: string }
 > {
-  const normalizedText = normalizeAnnouncementScript(params.text).slice(0, 320);
-  if (!normalizedText) {
-    return { ok: false, status: 400, error: 'Teks pengumuman tidak boleh kosong.' };
-  }
-
-  const voiceUsed = resolveStudioVoice(params.voice);
-  const provider: TtsProvider =
-    voiceUsed === 'cartesia-galang' || voiceUsed === 'cartesia-siti'
-      ? 'cartesia-sonic'
-      : 'edge-tts';
-  const cacheKey = `${provider}::${voiceUsed}::mp3::${normalizedText}`;
-
-  const hit = ttsAudioCache.get(cacheKey);
+  const edgeCacheKey = `edge-tts::${voice}::mp3::${normalizedText}`;
+  const hit = ttsAudioCache.get(edgeCacheKey);
   if (hit) {
-    return {
-      ok: true,
-      audioBuffer: hit.audioBuffer,
-      mimeType: hit.mimeType,
-      cached: true,
-      voiceUsed: hit.voiceUsed,
-      provider: hit.provider,
-    };
+    return { ok: true, audioBuffer: hit.audioBuffer, mimeType: 'audio/mpeg', cached: true };
   }
 
-  if (provider === 'cartesia-sonic') {
-    const apiKey = process.env.CARTESIA_API_KEY?.trim();
-    if (!apiKey) {
-      const label = voiceUsed === 'cartesia-galang' ? 'Galang' : 'Siti';
-      return {
-        ok: false,
-        status: 503,
-        error: `CARTESIA_API_KEY belum diatur di server/Vercel untuk suara ${label} (Cartesia Sonic). Gunakan Gadis atau Ardi (Edge TTS) yang langsung aktif tanpa API key.`,
-      };
-    }
-
-    const target: 'galang' | 'siti' = voiceUsed === 'cartesia-galang' ? 'galang' : 'siti';
-    let lastError = 'Gagal menghasilkan audio Cartesia Sonic.';
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const audioBuffer = await synthesizeViaCartesiaOnce(normalizedText, target, apiKey);
-        if (ttsAudioCache.size >= MAX_CACHE_ENTRIES) {
-          const oldestKey = ttsAudioCache.keys().next().value;
-          if (oldestKey) ttsAudioCache.delete(oldestKey);
-        }
-        ttsAudioCache.set(cacheKey, {
-          audioBuffer,
-          mimeType: 'audio/mpeg',
-          voiceUsed,
-          provider,
-        });
-        return {
-          ok: true,
-          audioBuffer,
-          mimeType: 'audio/mpeg',
-          cached: false,
-          voiceUsed,
-          provider,
-        };
-      } catch (err) {
-        lastError = err instanceof Error && err.message ? err.message : lastError;
-        if (/401|403|tidak ditemukan/i.test(lastError)) {
-          return { ok: false, status: 502, error: lastError };
-        }
-        if (attempt === 0) await sleep(250);
-      }
-    }
-    return { ok: false, status: 502, error: lastError };
-  }
-
-  const edgeVoice: 'id-ID-GadisNeural' | 'id-ID-ArdiNeural' =
-    voiceUsed === 'id-ID-ArdiNeural' ? 'id-ID-ArdiNeural' : 'id-ID-GadisNeural';
   let lastError = 'Gagal menghasilkan audio Microsoft Edge TTS.';
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const audioBuffer = await synthesizeViaEdgeOnce(normalizedText, edgeVoice);
-      if (ttsAudioCache.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = ttsAudioCache.keys().next().value;
-        if (oldestKey) ttsAudioCache.delete(oldestKey);
-      }
-      ttsAudioCache.set(cacheKey, {
+      const audioBuffer = await synthesizeViaEdgeOnce(normalizedText, voice);
+      cachePut(edgeCacheKey, {
         audioBuffer,
         mimeType: 'audio/mpeg',
-        voiceUsed,
-        provider,
+        voiceUsed: voice,
+        provider: 'edge-tts',
       });
-      return {
-        ok: true,
-        audioBuffer,
-        mimeType: 'audio/mpeg',
-        cached: false,
-        voiceUsed,
-        provider,
-      };
+      return { ok: true, audioBuffer, mimeType: 'audio/mpeg', cached: false };
     } catch (err) {
       lastError = err instanceof Error && err.message ? err.message : lastError;
       if (attempt === 0) {
@@ -359,5 +306,92 @@ export async function synthesizeVoiceStudioAnnouncement(params: {
     ok: false,
     status: 502,
     error: `Koneksi Microsoft Edge TTS bermasalah: ${lastError}`,
+  };
+}
+
+export async function synthesizeVoiceStudioAnnouncement(params: {
+  text: string;
+  voice?: string;
+}): Promise<
+  | {
+      ok: true;
+      audioBuffer: Buffer;
+      mimeType: string;
+      cached: boolean;
+      voiceUsed: StudioVoiceId;
+      provider: TtsProvider;
+      fallbackUsed?: 'edge-gadis';
+      geminiRemaining?: number;
+    }
+  | { ok: false; status: number; error: string }
+> {
+  const normalizedText = normalizeAnnouncementScript(params.text).slice(0, 320);
+  if (!normalizedText) {
+    return { ok: false, status: 400, error: 'Teks pengumuman tidak boleh kosong.' };
+  }
+
+  const requestedVoice = resolveStudioVoice(params.voice);
+
+  if (requestedVoice === 'gemini-airport') {
+    const geminiCacheKey = `gemini-studio::gemini-airport::${normalizedText}`;
+    const geminiHit = ttsAudioCache.get(geminiCacheKey);
+    if (geminiHit) {
+      return {
+        ok: true,
+        audioBuffer: geminiHit.audioBuffer,
+        mimeType: geminiHit.mimeType,
+        cached: true,
+        voiceUsed: 'gemini-airport',
+        provider: 'gemini-studio',
+        geminiRemaining: getGeminiCreditsRemaining(),
+      };
+    }
+
+    const geminiRes = await synthesizeViaGeminiAirport(normalizedText);
+    if (geminiRes.ok) {
+      cachePut(geminiCacheKey, {
+        audioBuffer: geminiRes.audioBuffer,
+        mimeType: geminiRes.mimeType,
+        voiceUsed: 'gemini-airport',
+        provider: 'gemini-studio',
+      });
+      return {
+        ok: true,
+        audioBuffer: geminiRes.audioBuffer,
+        mimeType: geminiRes.mimeType,
+        cached: false,
+        voiceUsed: 'gemini-airport',
+        provider: 'gemini-studio',
+        geminiRemaining: getGeminiCreditsRemaining(),
+      };
+    }
+
+    // Automatically fall back to Microsoft Edge TTS Gadis (id-ID-GadisNeural) — zero delay, zero robotic voice
+    const edgeRes = await synthesizeWithEdgeFallback(normalizedText, 'id-ID-GadisNeural');
+    if (edgeRes.ok) {
+      return {
+        ok: true,
+        audioBuffer: edgeRes.audioBuffer,
+        mimeType: edgeRes.mimeType,
+        cached: edgeRes.cached,
+        voiceUsed: 'id-ID-GadisNeural',
+        provider: 'edge-tts',
+        fallbackUsed: 'edge-gadis',
+        geminiRemaining: 0,
+      };
+    }
+    return edgeRes;
+  }
+
+  const edgeRes = await synthesizeWithEdgeFallback(normalizedText, requestedVoice);
+  if (!edgeRes.ok) return edgeRes;
+
+  return {
+    ok: true,
+    audioBuffer: edgeRes.audioBuffer,
+    mimeType: edgeRes.mimeType,
+    cached: edgeRes.cached,
+    voiceUsed: requestedVoice,
+    provider: 'edge-tts',
   };
 }

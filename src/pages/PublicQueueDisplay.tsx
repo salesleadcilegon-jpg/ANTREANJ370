@@ -139,7 +139,7 @@ export function PublicQueueDisplay({
     if (upcomingNames.length > 0) {
       void announcementEngine.prewarmUpcoming(upcomingNames, audioSettings.voicePersona);
     }
-    onAudioNotice?.('success', 'Voice Studio aktif & siap memutar pengumuman bandara.');
+    onAudioNotice?.('success', 'Speaker PC aktif & sinkron otomatis saat SMT menekan Buddy.');
   };
 
   const handleTestAnnouncement = async () => {
@@ -155,7 +155,12 @@ export function PublicQueueDisplay({
         { ...audioSettings, activated: true },
         true,
       );
-      if (result.engine === 'chime-only') {
+      if (result.fallbackUsed === 'edge-gadis') {
+        onAudioNotice?.(
+          'success',
+          'Kredit Bandara Halus (10x/hari) habis — otomatis diputar dengan suara Gadis.',
+        );
+      } else if (result.engine === 'chime-only') {
         onAudioNotice?.(
           'error',
           result.reason ||
@@ -202,9 +207,9 @@ export function PublicQueueDisplay({
               size="sm"
               onClick={handleActivateAudio}
               icon={<Volume2 className="w-3.5 h-3.5" />}
-              aria-label="Aktifkan Audio Pengumuman"
+              aria-label="Aktifkan Speaker PC"
             >
-              Voice Studio
+              Aktifkan Speaker
             </Button3D>
           ) : (
             <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 shadow-sm shrink-0">
@@ -261,14 +266,9 @@ export function PublicQueueDisplay({
                 aria-label="Pilih Karakter Suara Bandara"
                 className="px-2 py-1 rounded-lg bg-white border border-[#233A2B]/20 text-[11px] font-semibold text-[#233A2B] cursor-pointer focus:outline-none focus:border-[#FF3B1A]"
               >
-                <optgroup label="Microsoft Edge TTS">
-                  <option value="id-ID-GadisNeural">Gadis (Bandara)</option>
-                  <option value="id-ID-ArdiNeural">Ardi (Natural)</option>
-                </optgroup>
-                <optgroup label="Cartesia Sonic">
-                  <option value="cartesia-galang">Galang (Sonic)</option>
-                  <option value="cartesia-siti">Siti (Sonic)</option>
-                </optgroup>
+                <option value="gemini-airport">Bandara Halus (Auto Gadis)</option>
+                <option value="id-ID-GadisNeural">Gadis (Bandara)</option>
+                <option value="id-ID-ArdiNeural">Ardi (Natural)</option>
               </select>
 
               <button

@@ -22,8 +22,10 @@ import {
   announcementEngine,
   loadSavedAudioPrefs,
   saveAudioPrefs,
+  wasSpeakerPreviouslyArmed,
   type AudioSettings,
 } from './features/announcements/announcementEngine';
+import { buildStationAnnouncementText } from './utils/voiceText';
 import { ShowroomIntro3D } from './components/ShowroomIntro3D';
 import { AuthModal } from './components/AuthModal';
 import { PublicQueueDisplay } from './pages/PublicQueueDisplay';
@@ -83,8 +85,10 @@ export default function App() {
   const audioSettingsRef = useRef(audioSettings);
   audioSettingsRef.current = audioSettings;
   const initialSnapshotLoadedRef = useRef(false);
+  const lastActiveSessionIdsRef = useRef<Set<string>>(new Set());
   const pollInFlightRef = useRef(false);
   const consecutiveFailuresRef = useRef(0);
+  const fallbackNoticeShownRef = useRef(false);
 
   const isSmtSession = authUser.role === 'SMT';
   const navItems = useMemo(
@@ -120,34 +124,79 @@ export default function App() {
     );
   }, [audioSettings.activated, audioSettings.announcementEnabled, audioSettings.voicePersona, waitingNamesKey]);
 
-  const handleSnapshotIncoming = useCallback((next: PublicQueueSnapshot) => {
-    consecutiveFailuresRef.current = 0;
-    setSnapshot(next);
-    setSyncError(null);
+  const handleAnnouncementOutcome = useCallback(
+    (res: Awaited<ReturnType<typeof announcementEngine.announceEvent>>) => {
+      if (res.fallbackUsed === 'edge-gadis' && !fallbackNoticeShownRef.current) {
+        fallbackNoticeShownRef.current = true;
+        showToast(
+          'success',
+          'Kredit Bandara Halus (10x/hari) telah habis — otomatis beralih ke suara Gadis.',
+        );
+      } else if (res.engine === 'chime-only') {
+        showToast(
+          'error',
+          res.reason ||
+            'Koneksi suara sedang terputus — bel bandara diputar agar suara tidak berubah kaku.',
+        );
+      }
+    },
+    [showToast],
+  );
 
-    if (next.latestAnnouncement) {
+  const handleSnapshotIncoming = useCallback(
+    (next: PublicQueueSnapshot) => {
+      consecutiveFailuresRef.current = 0;
+      setSnapshot(next);
+      setSyncError(null);
+
+      const nextActiveIds = new Set(next.activeSessions.map((s) => s.sessionId));
+
+      // On the VERY FIRST snapshot load (even if latestAnnouncement is null!),
+      // record baseline state so the VERY FIRST SMT "SEDANG BUDDY" click is NEVER swallowed!
       if (!initialSnapshotLoadedRef.current) {
         initialSnapshotLoadedRef.current = true;
-        announcementEngine.markSeenWithoutPlaying(next.latestAnnouncement.eventId);
-      } else {
+        lastActiveSessionIdsRef.current = nextActiveIds;
+        if (next.latestAnnouncement) {
+          announcementEngine.markSeenWithoutPlaying(next.latestAnnouncement.eventId);
+        }
+        return;
+      }
+
+      const prevActiveIds = lastActiveSessionIdsRef.current;
+      let startedNewSession = false;
+      for (const sid of nextActiveIds) {
+        if (!prevActiveIds.has(sid)) {
+          startedNewSession = true;
+          break;
+        }
+      }
+      lastActiveSessionIdsRef.current = nextActiveIds;
+
+      const isLatestNew = Boolean(next.latestAnnouncement);
+      if (isLatestNew && next.latestAnnouncement) {
         void announcementEngine
           .announceEvent(
             next.latestAnnouncement.eventId,
             next.latestAnnouncement.message,
             audioSettingsRef.current,
           )
-          .then((res) => {
-            if (res.engine === 'chime-only') {
-              showToast(
-                'error',
-                res.reason ||
-                  'Koneksi Voice Studio sedang terputus — bel bandara diputar agar suara tidak berubah kaku.',
-              );
-            }
-          });
+          .then(handleAnnouncementOutcome);
+      } else if (startedNewSession && next.waitingQueue[0]) {
+        // Cross-instance serverless safety net: if a new Buddy session arrived without
+        // an announcement record, announce the next waiting SMT automatically!
+        const nextSmt = next.waitingQueue[0];
+        const fallbackEventId = `SYNC-NEXT-${next.stateVersion}-${nextSmt.employeeId}`;
+        void announcementEngine
+          .announceEvent(
+            fallbackEventId,
+            buildStationAnnouncementText(nextSmt.smtName),
+            audioSettingsRef.current,
+          )
+          .then(handleAnnouncementOutcome);
       }
-    }
-  }, [showToast]);
+    },
+    [handleAnnouncementOutcome],
+  );
 
   const loadSnapshotNow = useCallback(async () => {
     if (pollInFlightRef.current) return;
@@ -165,22 +214,76 @@ export default function App() {
     }
   }, [handleSnapshotIncoming]);
 
+  // Auto-arm Web Audio on the very first interaction if the PC previously enabled speakers
+  useEffect(() => {
+    if (audioSettings.activated || !wasSpeakerPreviouslyArmed()) return;
+    const handleFirstInteract = () => {
+      void announcementEngine.activate().then((ok) => {
+        if (ok) {
+          setAudioSettings((prev) => (prev.activated ? prev : { ...prev, activated: true }));
+        }
+      });
+    };
+    window.addEventListener('pointerdown', handleFirstInteract, { once: true, passive: true });
+    window.addEventListener('keydown', handleFirstInteract, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstInteract);
+      window.removeEventListener('keydown', handleFirstInteract);
+    };
+  }, [audioSettings.activated]);
+
+  // True realtime SSE stream (/api/stream) + fast 1.2s polling fallback + instant focus re-sync
   useEffect(() => {
     let active = true;
+    let sse: EventSource | null = null;
+
     const poll = async () => {
       if (!active) return;
       await loadSnapshotNow();
     };
     void poll();
-    // Tight 1.5s guarded polling so voiceover reacts quickly when SMT presses "SEDANG BUDDY"
+
+    if (typeof EventSource !== 'undefined') {
+      try {
+        sse = new EventSource('/api/stream');
+        sse.addEventListener('snapshot', (evt) => {
+          if (!active) return;
+          try {
+            const parsed = JSON.parse((evt as MessageEvent<string>).data) as PublicQueueSnapshot;
+            if (parsed && typeof parsed.stateVersion === 'number') {
+              handleSnapshotIncoming(parsed);
+            }
+          } catch {
+            // Ignore malformed chunk
+          }
+        });
+      } catch {
+        // Fallback polling continues normally
+      }
+    }
+
     const interval = window.setInterval(() => {
       void poll();
-    }, 1500);
+    }, 1200);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void poll();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('online', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
     return () => {
       active = false;
       window.clearInterval(interval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('online', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      if (sse) sse.close();
     };
-  }, [loadSnapshotNow]);
+  }, [loadSnapshotNow, handleSnapshotIncoming]);
 
   // Prevent SMT session from ever staying on the Admin view
   useEffect(() => {

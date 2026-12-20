@@ -135,7 +135,10 @@ export async function apiSyncAllFromSheet(
 }
 
 export async function fetchSnapshot(): Promise<PublicQueueSnapshot> {
-  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/state');
+  const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>(
+    `/api/state?t=${Date.now()}`,
+    { cache: 'no-store' },
+  );
   return res.snapshot;
 }
 
@@ -269,38 +272,43 @@ export async function apiNewOperationalDay(): Promise<PublicQueueSnapshot> {
 }
 
 export type StudioVoiceId =
+  | 'gemini-airport'
   | 'id-ID-GadisNeural'
-  | 'id-ID-ArdiNeural'
-  | 'cartesia-galang'
-  | 'cartesia-siti';
+  | 'id-ID-ArdiNeural';
 
 export async function apiSynthesizeVoiceOver(
   text: string,
-  voice: StudioVoiceId = 'id-ID-GadisNeural',
+  voice: StudioVoiceId = 'gemini-airport',
 ): Promise<{
   ok: boolean;
   audioBuffer: ArrayBuffer;
   mimeType: string;
   voiceUsed: string;
   providerUsed: string;
+  fallbackUsed?: string;
+  geminiRemaining?: number;
   cached: boolean;
 }> {
   const resp = await fetch('/api/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice }),
+    cache: 'no-store',
   });
   if (!resp.ok) {
     const errPayload = (await resp.json().catch(() => ({}))) as { error?: string };
     throw new Error(errPayload.error || `Gagal memuat audio TTS (${resp.status}).`);
   }
   const audioBuffer = await resp.arrayBuffer();
+  const remHeader = resp.headers.get('X-TTS-Gemini-Remaining');
   return {
     ok: true,
     audioBuffer,
     mimeType: resp.headers.get('Content-Type') || 'audio/mpeg',
     voiceUsed: resp.headers.get('X-TTS-Voice') || voice,
     providerUsed: resp.headers.get('X-TTS-Provider') || 'edge-tts',
+    fallbackUsed: resp.headers.get('X-TTS-Fallback') || undefined,
+    geminiRemaining: remHeader !== null && remHeader !== '' ? Number(remHeader) : undefined,
     cached: resp.headers.get('X-TTS-Cache') === 'HIT',
   };
 }

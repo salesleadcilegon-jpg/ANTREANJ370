@@ -42,6 +42,7 @@ import {
   pushSnapshotWithOAuthToken,
   readEnvelope,
 } from './sheetsAdapter';
+import { attachRealtimeClient, broadcastSnapshotUpdate } from './realtimeHub';
 import { synthesizeVoiceStudioAnnouncement } from './ttsStudio';
 import { generateBuddyQueueXlsx } from './xlsxGenerator';
 
@@ -192,27 +193,42 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Natural Voice Studio TTS (Microsoft Edge Neural MP3 — unlimited, zero 10x quota)
+      // Natural Voice Studio TTS (Gemini Bandara Halus 10x/day auto-fallback to Edge Gadis + Edge Ardi/Gadis unlimited)
       if (method === 'POST' && pathname === '/api/tts') {
         const body = await readJsonBody(req);
         const text = typeof body.text === 'string' ? body.text : '';
         const voice =
           typeof body.voice === 'string' && body.voice.trim()
             ? body.voice.trim()
-            : 'id-ID-GadisNeural';
+            : 'gemini-airport';
         const result = await synthesizeVoiceStudioAnnouncement({ text, voice });
         if (!result.ok) {
           sendJson(res, result.status, { ok: false, error: result.error });
           return;
         }
         res.statusCode = 200;
-        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Content-Type', result.mimeType);
         res.setHeader('Content-Length', String(result.audioBuffer.length));
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-TTS-Provider', result.provider);
         res.setHeader('X-TTS-Voice', result.voiceUsed);
         res.setHeader('X-TTS-Cache', result.cached ? 'HIT' : 'MISS');
+        if (result.fallbackUsed) {
+          res.setHeader('X-TTS-Fallback', result.fallbackUsed);
+        }
+        if (typeof result.geminiRemaining === 'number') {
+          res.setHeader('X-TTS-Gemini-Remaining', String(result.geminiRemaining));
+        }
         res.end(result.audioBuffer);
+        return;
+      }
+
+      // Realtime SSE stream so PC speaker reacts immediately when any SMT phone clicks Buddy
+      if (method === 'GET' && pathname === '/api/stream') {
+        const env = await readEnvelope({ refreshRemoteIfStale: true });
+        const detach = attachRealtimeClient(res, buildPublicSnapshot(env.db, false));
+        req.on('close', detach);
+        req.on('error', detach);
         return;
       }
 
@@ -485,6 +501,8 @@ export function createApiHandler(): ApiRequestHandler {
             displayName: smt.smtName,
             employeeId: smt.employeeId,
           });
+          const publicSnap = buildPublicSnapshot(loginOut.db, false);
+          broadcastSnapshotUpdate(publicSnap);
           sendJson(res, 200, {
             ok: true,
             token,
@@ -493,7 +511,7 @@ export function createApiHandler(): ApiRequestHandler {
             distanceMeters: loginOut.distanceMeters,
             radiusMeters: loginOut.radiusMeters,
             checkInMessage: loginOut.checkInMessage,
-            snapshot: buildPublicSnapshot(loginOut.db, false),
+            snapshot: publicSnap,
           });
           return;
         }
@@ -582,9 +600,9 @@ export function createApiHandler(): ApiRequestHandler {
         return;
       }
 
-      // Public state
+      // Public state (always fresh, syncs cross-instance on serverless when external storage active)
       if (method === 'GET' && pathname === '/api/state') {
-        const env = await readEnvelope();
+        const env = await readEnvelope({ refreshRemoteIfStale: true });
         const user = extractBearerUser(req);
         const includeAudit = user?.role === 'ADMIN';
         sendJson(res, 200, { ok: true, snapshot: buildPublicSnapshot(env.db, includeAudit) });
@@ -636,6 +654,9 @@ export function createApiHandler(): ApiRequestHandler {
           return;
         }
 
+        if (!out.idempotentReplay) {
+          broadcastSnapshotUpdate(buildPublicSnapshot(out.db, false));
+        }
         sendJson(res, 200, {
           ok: true,
           idempotentReplay: Boolean(out.idempotentReplay),
@@ -705,6 +726,9 @@ export function createApiHandler(): ApiRequestHandler {
           return;
         }
 
+        if (!out.idempotentReplay) {
+          broadcastSnapshotUpdate(buildPublicSnapshot(out.db, false));
+        }
         sendJson(res, 200, {
           ok: true,
           idempotentReplay: Boolean(out.idempotentReplay),
@@ -749,6 +773,7 @@ export function createApiHandler(): ApiRequestHandler {
           });
           return;
         }
+        broadcastSnapshotUpdate(buildPublicSnapshot(out.db, false));
         sendJson(res, 200, {
           ok: true,
           snapshot: buildPublicSnapshot(out.db, authUser.role === 'ADMIN'),
@@ -1396,6 +1421,7 @@ export function createApiHandler(): ApiRequestHandler {
           return { envelope: env, changed: evaluated.changed, result: env.db };
         });
 
+        broadcastSnapshotUpdate(buildPublicSnapshot(out, false));
         sendJson(res, 200, { ok: true, snapshot: buildPublicSnapshot(out, true) });
         return;
       }

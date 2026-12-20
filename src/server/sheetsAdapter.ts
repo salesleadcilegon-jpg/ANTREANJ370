@@ -947,9 +947,39 @@ async function syncToGasLockService(db: BuddyQueueDatabase): Promise<void> {
   }
 }
 
-export async function readEnvelope(): Promise<PersistedEnvelope> {
+let lastRemoteRefreshMs = 0;
+const REMOTE_REFRESH_INTERVAL_MS = 3000;
+
+export async function readEnvelope(options?: {
+  refreshRemoteIfStale?: boolean;
+}): Promise<PersistedEnvelope> {
   return runSerialized(async () => {
     const env = await ensureLocalDataFile();
+    if (
+      options?.refreshRemoteIfStale &&
+      IS_SERVERLESS &&
+      getPersistenceMode() === 'gas_lockservice' &&
+      Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS
+    ) {
+      lastRemoteRefreshMs = Date.now();
+      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+      if (hydrated?.ok && hydrated.db.dailyQueue.length + hydrated.db.buddySessions.length > 0) {
+        // Keep local announcements if remote has none, while adopting latest queue/sessions
+        const merged = hydrated.db;
+        if (merged.announcements.length === 0 && env.db.announcements.length > 0) {
+          merged.announcements = env.db.announcements;
+        }
+        const remoteCount = merged.buddySessions.length + merged.dailyQueue.length;
+        const localCount = env.db.buddySessions.length + env.db.dailyQueue.length;
+        if (
+          merged.stateVersion >= env.db.stateVersion ||
+          remoteCount > localCount
+        ) {
+          env.db = merged;
+          await writeLocalEnvelope(env);
+        }
+      }
+    }
     const evaluated = evaluateClosingAndRollover(env.db, new Date(), 'SYSTEM_CLOCK');
     if (evaluated.changed) {
       env.db = evaluated.db;

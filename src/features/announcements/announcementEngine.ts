@@ -16,24 +16,46 @@ export interface AudioSettings {
 }
 
 const AUDIO_PREFS_KEY = 'buddy_queue_audio_prefs_v1';
-const IDB_NAME = 'buddy_queue_tts_edge_v1';
-const IDB_STORE = 'mp3s';
+const SPEAKER_ARMED_KEY = 'buddy_queue_speaker_armed_v1';
+const IDB_NAME = 'buddy_queue_tts_v4';
+const IDB_STORE = 'clips';
 const IDB_VERSION = 1;
+
+interface StoredAudioClip {
+  buffer: ArrayBuffer;
+  mimeType: string;
+}
 
 function normalizeVoicePersona(raw: unknown): VoiceStudioPersona {
   if (typeof raw === 'string') {
     const lower = raw.trim().toLowerCase();
-    if (lower === 'cartesia-galang' || lower === 'galang' || lower === 'galangid') {
-      return 'cartesia-galang';
-    }
-    if (lower === 'cartesia-siti' || lower === 'siti' || lower === 'sitiid') {
-      return 'cartesia-siti';
+    // Migrate removed Cartesia voices cleanly to Edge Gadis
+    if (lower.includes('cartesia') || lower === 'galang' || lower === 'siti' || lower === 'id-id-gadisneural' || lower === 'gadis') {
+      return 'id-ID-GadisNeural';
     }
     if (lower === 'id-id-ardineural' || lower === 'ardi' || lower === 'puck') {
       return 'id-ID-ArdiNeural';
     }
   }
-  return 'id-ID-GadisNeural';
+  return 'gemini-airport';
+}
+
+export function wasSpeakerPreviouslyArmed(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(SPEAKER_ARMED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setSpeakerArmedPreference(armed: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SPEAKER_ARMED_KEY, armed ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 export function loadSavedAudioPrefs(): Omit<AudioSettings, 'activated'> {
@@ -42,7 +64,7 @@ export function loadSavedAudioPrefs(): Omit<AudioSettings, 'activated'> {
     bellEnabled: true,
     transitionSoundEnabled: true,
     volume: 0.85,
-    voicePersona: 'id-ID-GadisNeural',
+    voicePersona: 'gemini-airport',
   };
   if (typeof window === 'undefined') return defaults;
   try {
@@ -83,12 +105,14 @@ export function saveAudioPrefs(settings: AudioSettings): void {
         voicePersona: settings.voicePersona,
       }),
     );
+    if (settings.activated) {
+      setSpeakerArmedPreference(true);
+    }
   } catch {
     // Ignore storage quota errors
   }
 }
 
-// Persistent IndexedDB cache for Edge TTS MP3 buffers (0ms instant replay across reloads)
 function openTtsDb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !('indexedDB' in window)) {
     return Promise.resolve(null);
@@ -111,7 +135,7 @@ function openTtsDb(): Promise<IDBDatabase | null> {
   });
 }
 
-async function idbGetMp3(key: string): Promise<ArrayBuffer | null> {
+async function idbGetClip(key: string): Promise<StoredAudioClip | null> {
   const db = await openTtsDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -119,9 +143,12 @@ async function idbGetMp3(key: string): Promise<ArrayBuffer | null> {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).get(key);
       req.onsuccess = () => {
-        const val = req.result;
-        if (val instanceof ArrayBuffer && val.byteLength > 0) {
-          resolve(val);
+        const val = req.result as StoredAudioClip | undefined;
+        if (val && val.buffer instanceof ArrayBuffer && val.buffer.byteLength > 0) {
+          resolve({
+            buffer: val.buffer,
+            mimeType: typeof val.mimeType === 'string' && val.mimeType ? val.mimeType : 'audio/mpeg',
+          });
         } else {
           resolve(null);
         }
@@ -133,13 +160,16 @@ async function idbGetMp3(key: string): Promise<ArrayBuffer | null> {
   });
 }
 
-async function idbPutMp3(key: string, mp3Buffer: ArrayBuffer): Promise<void> {
+async function idbPutClip(key: string, clip: StoredAudioClip): Promise<void> {
   const db = await openTtsDb();
   if (!db) return;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(mp3Buffer.slice(0), key);
+      tx.objectStore(IDB_STORE).put(
+        { buffer: clip.buffer.slice(0), mimeType: clip.mimeType },
+        key,
+      );
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     } catch {
@@ -156,12 +186,16 @@ export type AnnouncementEngineResult = {
   played: boolean;
   engine: 'voicestudio' | 'chime-only' | 'skipped';
   cached?: boolean;
+  fallbackUsed?: 'edge-gadis';
+  geminiRemaining?: number;
   reason?: string;
 };
 
-interface FetchMp3Outcome {
-  mp3: ArrayBuffer | null;
+interface FetchClipOutcome {
+  clip: StoredAudioClip | null;
   status: number;
+  fallbackUsed?: 'edge-gadis';
+  geminiRemaining?: number;
   error?: string;
   nonRetryable?: boolean;
 }
@@ -176,11 +210,17 @@ interface QueuedAnnouncement {
 class AnnouncementAudioEngine {
   private audioCtx: AudioContext | null = null;
   private seenEventIds = new Set<string>();
-  private clientMp3Cache = new Map<string, ArrayBuffer>();
+  private clientClipCache = new Map<string, StoredAudioClip>();
   private decodedBufferCache = new Map<string, AudioBuffer>();
   private inFlightFetches = new Map<
     string,
-    Promise<{ mp3: ArrayBuffer | null; cached: boolean; reason?: string }>
+    Promise<{
+      clip: StoredAudioClip | null;
+      cached: boolean;
+      fallbackUsed?: 'edge-gadis';
+      geminiRemaining?: number;
+      reason?: string;
+    }>
   >();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
   private activeHtmlAudio: HTMLAudioElement | null = null;
@@ -222,6 +262,7 @@ class AnnouncementAudioEngine {
           // Ignore unlock errors
         }
       }
+      setSpeakerArmedPreference(true);
       return true;
     } catch {
       return false;
@@ -230,14 +271,14 @@ class AnnouncementAudioEngine {
 
   private buildCacheKey(message: string, voicePersona: VoiceStudioPersona): string {
     const normalized = normalizeAnnouncementScript(message);
-    return `${normalizeVoicePersona(voicePersona)}::edge-mp3::${normalized}`;
+    return `${normalizeVoicePersona(voicePersona)}::v4::${normalized}`;
   }
 
   private async fetchWithTimeout(
     normalizedMessage: string,
     voicePersona: VoiceStudioPersona,
     timeoutMs: number,
-  ): Promise<FetchMp3Outcome> {
+  ): Promise<FetchClipOutcome> {
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -248,94 +289,135 @@ class AnnouncementAudioEngine {
           text: normalizedMessage,
           voice: normalizeVoicePersona(voicePersona),
         }),
+        cache: 'no-store',
         signal: controller.signal,
       });
 
       if (resp.ok) {
-        const contentType = resp.headers.get('Content-Type') || '';
+        const contentType = resp.headers.get('Content-Type') || 'audio/mpeg';
         if (contentType.includes('audio/')) {
-          const mp3 = await resp.arrayBuffer();
-          if (mp3.byteLength > 0) {
-            return { mp3, status: resp.status };
+          const buffer = await resp.arrayBuffer();
+          if (buffer.byteLength > 0) {
+            const fallbackHeader = resp.headers.get('X-TTS-Fallback');
+            const remHeader = resp.headers.get('X-TTS-Gemini-Remaining');
+            return {
+              clip: { buffer, mimeType: contentType },
+              status: resp.status,
+              fallbackUsed: fallbackHeader === 'edge-gadis' ? 'edge-gadis' : undefined,
+              geminiRemaining:
+                remHeader !== null && remHeader !== '' ? Number(remHeader) : undefined,
+            };
           }
         }
         return {
-          mp3: null,
+          clip: null,
           status: resp.status,
-          error: 'Server tidak mengembalikan audio MP3 yang valid.',
+          error: 'Server tidak mengembalikan audio yang valid.',
         };
       }
 
       const errData = (await resp.json().catch(() => ({}))) as { error?: string };
       return {
-        mp3: null,
+        clip: null,
         status: resp.status,
         error: errData.error || `Request TTS gagal (${resp.status}).`,
-        nonRetryable:
-          resp.status === 400 ||
-          resp.status === 401 ||
-          resp.status === 403 ||
-          resp.status === 503,
+        nonRetryable: resp.status === 400 || resp.status === 401 || resp.status === 403 || resp.status === 503,
       };
     } catch {
-      return { mp3: null, status: 0, error: 'Koneksi Edge TTS timeout atau terputus.' };
+      return { clip: null, status: 0, error: 'Koneksi suara timeout atau terputus.' };
     } finally {
       window.clearTimeout(timer);
     }
   }
 
-  private async getOrFetchMp3(
+  private async getOrFetchClip(
     rawMessage: string,
     voicePersona: VoiceStudioPersona,
-  ): Promise<{ mp3: ArrayBuffer | null; cached: boolean; reason?: string }> {
+    priority: 'urgent' | 'cache-only' = 'urgent',
+  ): Promise<{
+    clip: StoredAudioClip | null;
+    cached: boolean;
+    fallbackUsed?: 'edge-gadis';
+    geminiRemaining?: number;
+    reason?: string;
+  }> {
     const normalizedMsg = normalizeAnnouncementScript(rawMessage);
-    if (!normalizedMsg) return { mp3: null, cached: false };
+    if (!normalizedMsg) return { clip: null, cached: false };
     const voice = normalizeVoicePersona(voicePersona);
     const key = this.buildCacheKey(normalizedMsg, voice);
 
-    // 1. RAM cache (instant 0ms)
-    const memCached = this.clientMp3Cache.get(key);
-    if (memCached) return { mp3: memCached, cached: true };
+    // 1. RAM cache (0ms)
+    const memCached = this.clientClipCache.get(key);
+    if (memCached) return { clip: memCached, cached: true };
 
     // 2. Deduplicate concurrent fetches
     const existingFlight = this.inFlightFetches.get(key);
     if (existingFlight) return existingFlight;
 
-    const task = (async (): Promise<{ mp3: ArrayBuffer | null; cached: boolean; reason?: string }> => {
-      // 3. Persistent IndexedDB cache (0ms reload & offline survival)
-      const idbCached = await idbGetMp3(key);
+    const task = (async () => {
+      // 3. Persistent IndexedDB cache (0ms reload survival)
+      const idbCached = await idbGetClip(key);
       if (idbCached) {
-        this.rememberMp3(key, idbCached, false);
+        this.rememberClip(key, idbCached, false);
         void this.decodeAndCacheBuffer(key, idbCached);
-        return { mp3: idbCached, cached: true };
+        return { clip: idbCached, cached: true };
       }
 
-      // 4. Unlimited Microsoft Edge TTS MP3 endpoint (/api/tts)
-      const timeouts = [10000, 14000];
+      if (priority === 'cache-only') {
+        return { clip: null, cached: false };
+      }
+
+      // 4. Server /api/tts (Gemini Bandara Halus auto-fallback ke Edge Gadis, atau Edge langsung)
+      const timeouts = [11000, 14000];
       let lastReason: string | undefined;
 
       for (let i = 0; i < timeouts.length; i++) {
         const outcome = await this.fetchWithTimeout(normalizedMsg, voice, timeouts[i]);
-        if (outcome.mp3) {
-          this.rememberMp3(key, outcome.mp3, true);
-          void this.decodeAndCacheBuffer(key, outcome.mp3);
-          return { mp3: outcome.mp3, cached: false };
+        if (outcome.clip) {
+          // If Gemini auto-switched to Edge Gadis, store under Gadis key so tomorrow's Gemini credits aren't shadowed!
+          const storeKey =
+            outcome.fallbackUsed === 'edge-gadis'
+              ? this.buildCacheKey(normalizedMsg, 'id-ID-GadisNeural')
+              : key;
+          this.rememberClip(storeKey, outcome.clip, true);
+          void this.decodeAndCacheBuffer(storeKey, outcome.clip);
+          return {
+            clip: outcome.clip,
+            cached: false,
+            fallbackUsed: outcome.fallbackUsed,
+            geminiRemaining: outcome.geminiRemaining,
+          };
         }
         lastReason = outcome.error;
         if (outcome.nonRetryable) {
-          return { mp3: null, cached: false, reason: lastReason };
+          return { clip: null, cached: false, reason: lastReason };
         }
         if (i < timeouts.length - 1) {
-          await delayMs(350);
+          await delayMs(300);
         }
       }
 
       try {
         const lastChance = await apiSynthesizeVoiceOver(normalizedMsg, voice);
         if (lastChance.ok && lastChance.audioBuffer.byteLength > 0) {
-          this.rememberMp3(key, lastChance.audioBuffer, true);
-          void this.decodeAndCacheBuffer(key, lastChance.audioBuffer);
-          return { mp3: lastChance.audioBuffer, cached: false };
+          const clip: StoredAudioClip = {
+            buffer: lastChance.audioBuffer,
+            mimeType: lastChance.mimeType,
+          };
+          const fallbackUsed: 'edge-gadis' | undefined =
+            lastChance.fallbackUsed === 'edge-gadis' ? 'edge-gadis' : undefined;
+          const storeKey =
+            fallbackUsed === 'edge-gadis'
+              ? this.buildCacheKey(normalizedMsg, 'id-ID-GadisNeural')
+              : key;
+          this.rememberClip(storeKey, clip, true);
+          void this.decodeAndCacheBuffer(storeKey, clip);
+          return {
+            clip,
+            cached: false,
+            fallbackUsed,
+            geminiRemaining: lastChance.geminiRemaining,
+          };
         }
       } catch (err) {
         if (err instanceof Error && err.message) {
@@ -343,7 +425,7 @@ class AnnouncementAudioEngine {
         }
       }
 
-      return { mp3: null, cached: false, reason: lastReason };
+      return { clip: null, cached: false, reason: lastReason };
     })().finally(() => {
       this.inFlightFetches.delete(key);
     });
@@ -352,30 +434,30 @@ class AnnouncementAudioEngine {
     return task;
   }
 
-  private rememberMp3(key: string, mp3: ArrayBuffer, persistIdb: boolean): void {
-    if (this.clientMp3Cache.size >= 200) {
-      const first = this.clientMp3Cache.keys().next().value;
+  private rememberClip(key: string, clip: StoredAudioClip, persistIdb: boolean): void {
+    if (this.clientClipCache.size >= 220) {
+      const first = this.clientClipCache.keys().next().value;
       if (first) {
-        this.clientMp3Cache.delete(first);
+        this.clientClipCache.delete(first);
         this.decodedBufferCache.delete(first);
       }
     }
-    this.clientMp3Cache.set(key, mp3);
+    this.clientClipCache.set(key, clip);
     if (persistIdb) {
-      void idbPutMp3(key, mp3);
+      void idbPutClip(key, clip);
     }
   }
 
   private async decodeAndCacheBuffer(
     cacheKey: string,
-    mp3Buffer: ArrayBuffer,
+    clip: StoredAudioClip,
   ): Promise<AudioBuffer | null> {
     const existing = this.decodedBufferCache.get(cacheKey);
     if (existing) return existing;
     const ctx = this.ensureAudioContext();
     if (!ctx) return null;
     try {
-      const audioBuffer = await ctx.decodeAudioData(mp3Buffer.slice(0));
+      const audioBuffer = await ctx.decodeAudioData(clip.buffer.slice(0));
       this.decodedBufferCache.set(cacheKey, audioBuffer);
       return audioBuffer;
     } catch {
@@ -384,35 +466,33 @@ class AnnouncementAudioEngine {
   }
 
   /**
-   * Gently pre-warms upcoming SMT announcement MP3s so calls play instantaneously (0ms).
-   * Safe with unlimited Microsoft Edge TTS (no 10x/day cap).
+   * For Gemini Airport (10x/day credits), pre-warming is cache-only so daily credits
+   * are reserved strictly for live announcements. For unlimited Edge TTS (Gadis/Ardi),
+   * gently pre-warms upcoming SMTs for instant 0ms playback.
    */
   public async prewarmUpcoming(
     smtNames: string[],
     voicePersona: VoiceStudioPersona,
   ): Promise<void> {
     if (typeof window === 'undefined' || this.isPrewarming) return;
+    const voice = normalizeVoicePersona(voicePersona);
     const uniqueNames = Array.from(
       new Set(smtNames.map((n) => n.trim()).filter(Boolean)),
-    ).slice(0, 5);
+    ).slice(0, voice === 'gemini-airport' ? 10 : 5);
     if (uniqueNames.length === 0) return;
 
+    const mode: 'urgent' | 'cache-only' = voice === 'gemini-airport' ? 'cache-only' : 'urgent';
     this.isPrewarming = true;
     try {
-      const voice = normalizeVoicePersona(voicePersona);
       for (const name of uniqueNames) {
         const msg = buildStationAnnouncementText(name);
         const key = this.buildCacheKey(msg, voice);
-        if (!this.clientMp3Cache.has(key)) {
-          const res = await this.getOrFetchMp3(msg, voice);
-          // Stop background pre-warming immediately if provider reports missing key
-          if (!res.mp3 && res.reason && /CARTESIA_API_KEY|belum diatur/i.test(res.reason)) {
-            break;
-          }
-          await delayMs(200);
+        if (!this.clientClipCache.has(key)) {
+          await this.getOrFetchClip(msg, voice, mode);
+          if (mode === 'urgent') await delayMs(200);
         } else if (!this.decodedBufferCache.has(key)) {
-          const mp3 = this.clientMp3Cache.get(key);
-          if (mp3) await this.decodeAndCacheBuffer(key, mp3);
+          const clip = this.clientClipCache.get(key);
+          if (clip) await this.decodeAndCacheBuffer(key, clip);
         }
       }
     } finally {
@@ -420,10 +500,6 @@ class AnnouncementAudioEngine {
     }
   }
 
-  /**
-   * Authentic Indonesian Airport / KAI Train Station 4-note tubular PA chime
-   * (E5 -> G#5 -> B5 -> E6) with warm hall feedback tail.
-   */
   public playServiceBell(volume = 0.85): Promise<void> {
     return new Promise((resolve) => {
       const ctx = this.ensureAudioContext();
@@ -433,7 +509,6 @@ class AnnouncementAudioEngine {
       }
       try {
         const now = ctx.currentTime;
-
         const masterGain = ctx.createGain();
         masterGain.gain.setValueAtTime(1, now);
         masterGain.connect(ctx.destination);
@@ -459,7 +534,6 @@ class AnnouncementAudioEngine {
         ];
 
         const peak = Math.max(0.03, Math.min(0.45, volume * 0.34));
-
         for (const n of notes) {
           const fundamental = ctx.createOscillator();
           const harmonic2 = ctx.createOscillator();
@@ -470,10 +544,8 @@ class AnnouncementAudioEngine {
 
           fundamental.type = 'sine';
           fundamental.frequency.setValueAtTime(n.freq, now + n.start);
-
           harmonic2.type = 'sine';
           harmonic2.frequency.setValueAtTime(n.freq * 2, now + n.start);
-
           harmonic3.type = 'triangle';
           harmonic3.frequency.setValueAtTime(n.freq * 3, now + n.start);
 
@@ -494,7 +566,6 @@ class AnnouncementAudioEngine {
           harmonic3.connect(h3Gain);
           h2Gain.connect(noteGain);
           h3Gain.connect(noteGain);
-
           noteGain.connect(masterGain);
           noteGain.connect(echoDelay);
 
@@ -569,9 +640,9 @@ class AnnouncementAudioEngine {
     }
   }
 
-  private async playMp3Buffer(
+  private async playClip(
     cacheKey: string,
-    mp3Buffer: ArrayBuffer,
+    clip: StoredAudioClip,
     volume: number,
   ): Promise<void> {
     this.stopCurrentVoicePlayback();
@@ -584,7 +655,7 @@ class AnnouncementAudioEngine {
       try {
         const audioBuffer =
           this.decodedBufferCache.get(cacheKey) ??
-          (await this.decodeAndCacheBuffer(cacheKey, mp3Buffer));
+          (await this.decodeAndCacheBuffer(cacheKey, clip));
 
         if (audioBuffer) {
           await new Promise<void>((resolve) => {
@@ -647,12 +718,12 @@ class AnnouncementAudioEngine {
           return;
         }
       } catch {
-        // Fallback to HTMLAudioElement MP3 Blob URL below
+        // Fallback to HTMLAudioElement Blob URL below
       }
     }
 
     await new Promise<void>((resolve) => {
-      const blob = new Blob([mp3Buffer.slice(0)], { type: 'audio/mpeg' });
+      const blob = new Blob([clip.buffer.slice(0)], { type: clip.mimeType });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
       audio.volume = Math.max(0, Math.min(1, volume));
@@ -682,25 +753,34 @@ class AnnouncementAudioEngine {
         const { settings } = item;
         const normalizedMsg = normalizeAnnouncementScript(item.message);
         const voicePersona = normalizeVoicePersona(settings.voicePersona);
-        const cacheKey = this.buildCacheKey(normalizedMsg, voicePersona);
+        const requestedCacheKey = this.buildCacheKey(normalizedMsg, voicePersona);
 
-        // Fetch MP3 from RAM / IndexedDB / Edge TTS server in parallel with the station chime
-        const mp3Promise = this.getOrFetchMp3(normalizedMsg, voicePersona);
+        // Fetch audio in parallel with station chime
+        const clipPromise = this.getOrFetchClip(normalizedMsg, voicePersona, 'urgent');
 
         if (settings.bellEnabled) {
           await this.playServiceBell(settings.volume);
         }
 
-        const { mp3, cached, reason } = await mp3Promise;
+        const { clip, cached, fallbackUsed, geminiRemaining, reason } = await clipPromise;
 
-        if (mp3) {
-          await this.playMp3Buffer(cacheKey, mp3, settings.volume);
+        if (clip) {
+          const playKey =
+            fallbackUsed === 'edge-gadis'
+              ? this.buildCacheKey(normalizedMsg, 'id-ID-GadisNeural')
+              : requestedCacheKey;
+          await this.playClip(playKey, clip, settings.volume);
           if (settings.transitionSoundEnabled) {
             this.playTransitionChime(settings.volume);
           }
-          item.resolve({ played: true, engine: 'voicestudio', cached });
+          item.resolve({
+            played: true,
+            engine: 'voicestudio',
+            cached,
+            fallbackUsed,
+            geminiRemaining,
+          });
         } else {
-          // Never switch to robotic browser speechSynthesis
           if (settings.transitionSoundEnabled) {
             this.playTransitionChime(settings.volume);
           }
@@ -726,12 +806,12 @@ class AnnouncementAudioEngine {
     }
 
     this.seenEventIds.add(eventId);
-    if (this.seenEventIds.size > 120) {
+    if (this.seenEventIds.size > 150) {
       const oldest = this.seenEventIds.values().next().value;
       if (oldest) this.seenEventIds.delete(oldest);
     }
 
-    if (this.playbackQueue.length >= 2) {
+    if (this.playbackQueue.length >= 3) {
       const dropped = this.playbackQueue.shift();
       dropped?.resolve({ played: false, engine: 'skipped' });
     }
