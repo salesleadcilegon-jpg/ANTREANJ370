@@ -69,21 +69,10 @@ var SHEETS_SCHEMA = {
   AUDIT_LOG: ['Timestamp', 'User', 'Action', 'Previous_Value', 'New_Value'],
 };
 
-var DEFAULT_SMT_ROWS = [
-  ['SMT-101', 'Rizky Pratama', '', 'ACTIVE', 'LEAD_SMT', 'Living & Sofa Specialist', ''],
-  ['SMT-102', 'Nadia Kusuma', '', 'ACTIVE', 'SENIOR_SMT', 'Dining & Kitchen Design', ''],
-  ['SMT-103', 'Fajar Ramadhan', '', 'ACTIVE', 'SMT', 'Mattress & Bedroom', ''],
-  ['SMT-104', 'Siti Rahmawati', '', 'ACTIVE', 'SMT', 'Ashley & Nordia Collection', ''],
-  ['SMT-105', 'Bagas Saputra', '', 'ACTIVE', 'SMT', 'Home Office & Shelving', ''],
-  ['SMT-106', 'Dewi Lestari', '', 'ACTIVE', 'SENIOR_SMT', 'Lighting & Decor Styling', ''],
-  ['SMT-107', 'Andika Wijaya', '', 'ACTIVE', 'SMT', 'Commercial & Custom Sets', ''],
-  ['SMT-108', 'Putri Maharani', '', 'ACTIVE', 'SMT', 'Living & Recliner Sets', ''],
-];
-
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('BUDDY QUEUE')
-    .addItem('1. Inisialisasi 7 Sheet & Data Awal', 'setupSpreadsheet')
+    .addItem('1. Inisialisasi 7 Sheet & Header', 'setupSpreadsheet')
     .addItem('2. Cek Waktu WIB & Struktur Sheet', 'checkSpreadsheetHealth')
     .addToUi();
 }
@@ -94,11 +83,6 @@ function setupSpreadsheet() {
   ensureSheetsInitialized_(ss);
 
   var wib = getWibNow_();
-  var smtSheet = ss.getSheetByName('SMT_MASTER');
-  if (smtSheet.getLastRow() <= 1) {
-    smtSheet.getRange(2, 1, DEFAULT_SMT_ROWS.length, DEFAULT_SMT_ROWS[0].length).setValues(DEFAULT_SMT_ROWS);
-  }
-
   var settingsSheet = ss.getSheetByName('SYSTEM_SETTINGS');
   var settingsFirstCell = settingsSheet.getLastRow() > 0 ? String(settingsSheet.getRange(1, 1).getValue()) : '';
   if (settingsSheet.getLastRow() === 0 || settingsFirstCell.indexOf('Setting_Key') === -1) {
@@ -121,11 +105,14 @@ function setupSpreadsheet() {
       ['last_closing_timestamp', ''],
       ['store_latitude', '-6.0246'],
       ['store_longitude', '106.0699'],
-      ['checkin_radius_meters', '200'],
+      ['checkin_radius_meters', '500'],
     ];
-    settingsSheet.getRange(2, 1, defaultSettings.length, 2).setValues(defaultSettings);
+    var sRange = settingsSheet.getRange(2, 1, defaultSettings.length, 2);
+    sRange.setNumberFormat('@');
+    sRange.setValues(defaultSettings);
   }
 
+  // SMT_MASTER diisi dengan data SMT asli toko Anda (tanpa akun dummy).
   // DAILY_QUEUE dibiarkan kosong saat setup awal agar terisi otomatis saat SMT login + absen GPS.
 
   // Hapus sheet bawaan "Sheet1" / "Lembar1" jika tidak dibutuhkan dan sheet target sudah ada
@@ -245,7 +232,7 @@ function doPost(e) {
     if (payload.action === 'READ_SMT_MASTER') {
       var smtSheet = ss.getSheetByName('SMT_MASTER');
       var lastRow = smtSheet.getLastRow();
-      var values = lastRow > 0 ? smtSheet.getRange(1, 1, lastRow, 7).getValues() : [];
+      var values = lastRow > 0 ? smtSheet.getRange(1, 1, lastRow, Math.max(7, smtSheet.getLastColumn())).getDisplayValues() : [];
       var rows = values.map(function (r) {
         return [
           String(r[0] || '').trim(),
@@ -260,6 +247,26 @@ function doPost(e) {
       return jsonResponse_({ ok: true, rows: rows, spreadsheetUrl: ss.getUrl(), syncedAt: getWibNow_().isoWib });
     }
 
+    if (payload.action === 'UPDATE_SMT_WA') {
+      var targetId = String(payload.employeeId || '').trim().toUpperCase();
+      var targetWa = String(payload.whatsappNumber || '').trim();
+      var waSheet = ss.getSheetByName('SMT_MASTER');
+      if (!targetId || !waSheet) {
+        return jsonResponse_({ ok: false, error: 'Employee ID atau sheet SMT_MASTER tidak valid.' });
+      }
+      var waLastRow = waSheet.getLastRow();
+      var waIds = waLastRow > 1 ? waSheet.getRange(2, 1, waLastRow - 1, 1).getDisplayValues() : [];
+      for (var wIdx = 0; wIdx < waIds.length; wIdx++) {
+        if (String(waIds[wIdx][0] || '').trim().toUpperCase() === targetId) {
+          var cell = waSheet.getRange(wIdx + 2, 7);
+          cell.setNumberFormat('@');
+          cell.setValue(targetWa);
+          return jsonResponse_({ ok: true, employeeId: targetId, row: wIdx + 2, whatsappNumber: targetWa });
+        }
+      }
+      return jsonResponse_({ ok: false, error: 'Employee ID tidak ditemukan di SMT_MASTER.' });
+    }
+
     if (payload.action === 'READ_ALL') {
       var allData = {};
       Object.keys(SHEETS_SCHEMA).forEach(function (name) {
@@ -269,7 +276,9 @@ function doPost(e) {
           return;
         }
         var width = SHEETS_SCHEMA[name].length;
-        var vals = sh.getRange(1, 1, sh.getLastRow(), Math.max(width, sh.getLastColumn())).getValues();
+        var useDisplay = name === 'SMT_MASTER' || name === 'SYSTEM_SETTINGS';
+        var range = sh.getRange(1, 1, sh.getLastRow(), Math.max(width, sh.getLastColumn()));
+        var vals = useDisplay ? range.getDisplayValues() : range.getValues();
         allData[name] = vals.map(function (row) {
           return row.slice(0, width).map(function (cell) {
             return cell instanceof Date
@@ -286,12 +295,10 @@ function doPost(e) {
           return;
         }
         var refCols = refName === 'SMT_SALES' ? 20 : 2;
-        var refVals = refSh.getRange(1, 1, refSh.getLastRow(), Math.max(refCols, refSh.getLastColumn())).getValues();
+        var refVals = refSh.getRange(1, 1, refSh.getLastRow(), Math.max(refCols, refSh.getLastColumn())).getDisplayValues();
         allData[refName] = refVals.map(function (row) {
           return row.slice(0, refCols).map(function (cell) {
-            return cell instanceof Date
-              ? Utilities.formatDate(cell, TIMEZONE, 'dd-MM-yyyy')
-              : String(cell === null || cell === undefined ? '' : cell).trim();
+            return String(cell === null || cell === undefined ? '' : cell).trim();
           });
         });
       });
@@ -355,7 +362,7 @@ function syncSnapshotToSheets_(ss, db) {
       ['last_closing_timestamp', db.settings.lastClosingTimestamp || ''],
       ['store_latitude', String(db.settings.storeLatitude !== undefined ? db.settings.storeLatitude : -6.0246)],
       ['store_longitude', String(db.settings.storeLongitude !== undefined ? db.settings.storeLongitude : 106.0699)],
-      ['checkin_radius_meters', String(db.settings.checkInRadiusMeters !== undefined ? db.settings.checkInRadiusMeters : 200)],
+      ['checkin_radius_meters', String(db.settings.checkInRadiusMeters !== undefined ? db.settings.checkInRadiusMeters : 500)],
     ]
   );
 
@@ -453,7 +460,13 @@ function overwriteSheetRows_(sheet, headers, rows) {
   sheet.clearContents();
   var allRows = [headers].concat(rows);
   if (allRows.length > 0) {
-    sheet.getRange(1, 1, allRows.length, headers.length).setValues(allRows);
+    var fullRange = sheet.getRange(1, 1, allRows.length, headers.length);
+    var name = sheet.getName();
+    if (name === 'SYSTEM_SETTINGS' || name === 'SMT_MASTER') {
+      // Force plain text '@' so Indonesian-locale Sheets never mangles coordinates or WA numbers
+      fullRange.setNumberFormat('@');
+    }
+    fullRange.setValues(allRows);
     var headerRange = sheet.getRange(1, 1, 1, headers.length);
     headerRange.setBackground('#233A2B');
     headerRange.setFontColor('#EADBBF');

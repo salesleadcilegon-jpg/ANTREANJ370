@@ -23,7 +23,7 @@ import {
   DEFAULT_STORE_LONGITUDE,
   evaluateStoreGeofence,
 } from '../utils/geofence';
-import { maskWhatsappNumber } from '../utils/whatsapp';
+import { maskWhatsappNumber, normalizeWhatsappNumber } from '../utils/whatsapp';
 import { Button3D } from './Button3D';
 
 interface StoreGeofenceInfo {
@@ -94,7 +94,11 @@ export function AuthModal({
 }: AuthModalProps) {
   const [tab, setTab] = useState<'SMT' | 'ADMIN' | 'DISPLAY'>(defaultTab);
   const [adminClaimed, setAdminClaimed] = useState(true);
-  const [employeeId, setEmployeeId] = useState(smtList[0]?.employeeId ?? 'SMT-101');
+  const activeSmts = smtList.filter((s) => s.activeStatus === 'ACTIVE');
+  const [employeeId, setEmployeeId] = useState(activeSmts[0]?.employeeId ?? '');
+  const [waInput, setWaInput] = useState('');
+  const [editingWa, setEditingWa] = useState(false);
+  const [savedWaMaskedByEmp, setSavedWaMaskedByEmp] = useState<Record<string, string>>({});
   const [passcode, setPasscode] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpResult, setOtpResult] = useState<RequestOtpResponse | null>(null);
@@ -118,6 +122,8 @@ export function AuthModal({
     setPasscode('');
     setOtpCode('');
     setOtpResult(null);
+    setWaInput('');
+    setEditingWa(false);
     setGpsReading(null);
     setGpsHint(null);
     fetchAuthStatus()
@@ -136,7 +142,14 @@ export function AuthModal({
 
   if (!open) return null;
 
-  const selectedSmt = smtList.find((s) => s.employeeId === employeeId);
+  const selectedSmt = activeSmts.find((s) => s.employeeId === employeeId);
+  const hasSavedWa = Boolean(
+    normalizeWhatsappNumber(selectedSmt?.whatsappNumber) ||
+      (employeeId && savedWaMaskedByEmp[employeeId]),
+  );
+  const displayedWaMask =
+    (employeeId && savedWaMaskedByEmp[employeeId]) ||
+    maskWhatsappNumber(selectedSmt?.whatsappNumber);
   const existingGoogleToken = getGoogleWorkspaceAccessToken();
 
   const requestDeviceGps = (): Promise<GpsReading> => {
@@ -234,6 +247,15 @@ export function AuthModal({
     setError(null);
     setSendingOtp(true);
     try {
+      if (!employeeId) {
+        throw new Error('Belum ada data SMT aktif dari Google Sheets SMT_MASTER.');
+      }
+      const trimmedWa = waInput.trim();
+      if ((!hasSavedWa || editingWa) && !normalizeWhatsappNumber(trimmedWa)) {
+        throw new Error(
+          'Ketik nomor WhatsApp aktif Anda (contoh: 081234567890) agar otomatis tersimpan ke SMT_MASTER kolom G.',
+        );
+      }
       let reading = gpsReading;
       if (!reading) {
         setGpsHint('Membaca titik koordinat GPS perangkat...');
@@ -254,7 +276,13 @@ export function AuthModal({
         latitude: reading.lat,
         longitude: reading.lng,
         accuracyMeters: reading.accuracy,
+        whatsappNumber: trimmedWa || undefined,
       });
+      if (res.maskedPhone && (res.savedWhatsapp || !hasSavedWa)) {
+        setSavedWaMaskedByEmp((prev) => ({ ...prev, [employeeId]: res.maskedPhone }));
+        setEditingWa(false);
+        setWaInput('');
+      }
       setOtpResult(res);
       setOtpCode('');
     } catch (err) {
@@ -385,31 +413,77 @@ export function AuthModal({
                 <label htmlFor="login-smt" className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5">
                   Pilih Akun SMT Pribadi
                 </label>
-                <select
-                  id="login-smt"
-                  value={employeeId}
-                  onChange={(e) => {
-                    setEmployeeId(e.target.value);
-                    setOtpResult(null);
-                    setOtpCode('');
-                    setError(null);
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
-                >
-                  {smtList
-                    .filter((s) => s.activeStatus === 'ACTIVE')
-                    .map((s) => (
+                {activeSmts.length === 0 ? (
+                  <div className="rounded-xl bg-[#FFF3D8] border border-[#C9880D]/40 px-3.5 py-2.5 text-xs text-[#6F4804]">
+                    Data SMT belum dimuat dari Google Sheets <strong>SMT_MASTER</strong>. Minta Admin melakukan sinkronisasi terlebih dahulu.
+                  </div>
+                ) : (
+                  <select
+                    id="login-smt"
+                    value={employeeId}
+                    onChange={(e) => {
+                      setEmployeeId(e.target.value);
+                      setOtpResult(null);
+                      setOtpCode('');
+                      setWaInput('');
+                      setEditingWa(false);
+                      setError(null);
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+                  >
+                    {activeSmts.map((s) => (
                       <option key={s.employeeId} value={s.employeeId}>
                         {s.employeeId} — {s.smtName}
                       </option>
                     ))}
-                </select>
-                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#233A2B]/70">
-                  <span>No. WhatsApp (Kolom G):</span>
-                  <span className="font-mono-tabular font-semibold text-[#233A2B]">
-                    {maskWhatsappNumber(selectedSmt?.whatsappNumber)}
-                  </span>
-                </div>
+                  </select>
+                )}
+
+                {activeSmts.length > 0 && (
+                  <div className="mt-2 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-[#233A2B]/70">
+                      <span>No. WhatsApp (Kolom G):</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tabular font-semibold text-[#233A2B]">
+                          {hasSavedWa ? displayedWaMask : 'Belum diisi'}
+                        </span>
+                        {hasSavedWa && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingWa((v) => !v);
+                              setWaInput('');
+                              setError(null);
+                            }}
+                            className="text-[11px] font-bold text-[#FF3B1A] hover:underline cursor-pointer"
+                          >
+                            {editingWa ? 'Batal' : 'Ubah'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {(!hasSavedWa || editingWa) && (
+                      <div className="rounded-xl bg-white/90 border border-[#233A2B]/18 p-3 space-y-1.5">
+                        <label htmlFor="login-smt-wa" className="block text-[11px] font-bold text-[#233A2B]">
+                          Input No. WhatsApp (disimpan ke SMT_MASTER kolom G)
+                        </label>
+                        <input
+                          id="login-smt-wa"
+                          type="tel"
+                          inputMode="tel"
+                          value={waInput}
+                          onChange={(e) => setWaInput(e.target.value)}
+                          placeholder="Contoh: 081234567890 atau 62812..."
+                          className="w-full px-3 py-2 rounded-lg bg-[#FBF7EF] border border-[#233A2B]/20 text-xs font-mono-tabular text-[#233A2B] placeholder:font-sans placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]"
+                        />
+                        <p className="text-[10px] text-[#233A2B]/60 leading-snug">
+                          Saat Anda klik Kirim Kode OTP, nomor ini otomatis disimpan untuk akun {selectedSmt?.smtName}.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Mandatory GPS Attendance inside SMT Login */}
@@ -420,7 +494,8 @@ export function AuthModal({
                     Langkah 1 · Absensi Lokasi GPS (Wajib)
                   </div>
                   <p className="text-[11px] text-[#233A2B]/75 mt-0.5 leading-snug">
-                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m</strong>. Login berhasil otomatis memasukkan Anda ke antrian hari ini.
+                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m</strong> ·{' '}
+                    <span className="font-mono-tabular">{storeLat.toFixed(4)}, {storeLng.toFixed(4)}</span>. Login berhasil otomatis memasukkan Anda ke antrian hari ini.
                   </p>
                 </div>
 

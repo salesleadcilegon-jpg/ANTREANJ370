@@ -54,6 +54,8 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
 export interface RequestOtpResponse {
   ok: boolean;
   maskedPhone: string;
+  savedWhatsapp?: boolean;
+  waSavedToSheet?: boolean;
   deliveryStatus: 'SENT' | 'PENDING_MANUAL' | 'FAILED' | 'SKIPPED_NO_PHONE';
   deliveryMode: 'AUTO_GATEWAY' | 'MANUAL_WA_LINK';
   provider: string;
@@ -68,6 +70,7 @@ export async function apiRequestSmtOtp(params: {
   latitude: number;
   longitude: number;
   accuracyMeters?: number;
+  whatsappNumber?: string;
 }): Promise<RequestOtpResponse> {
   return apiFetch<RequestOtpResponse>('/api/auth/request-otp', {
     method: 'POST',

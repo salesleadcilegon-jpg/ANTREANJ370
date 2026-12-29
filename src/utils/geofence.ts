@@ -1,6 +1,6 @@
 export const DEFAULT_STORE_LATITUDE = -6.0246;
 export const DEFAULT_STORE_LONGITUDE = 106.0699;
-export const DEFAULT_CHECKIN_RADIUS_METERS = 200;
+export const DEFAULT_CHECKIN_RADIUS_METERS = 500;
 
 export interface GeofenceEvaluation {
   validCoordinates: boolean;
@@ -29,6 +29,54 @@ export function isValidCoordinatePair(lat: number, lng: number): boolean {
 }
 
 /**
+ * Checks whether coordinates fall within reasonable Indonesia geographic bounds.
+ * Guards against Google Sheets Indonesian-locale USER_ENTERED corruption
+ * (e.g. "-6.0156" -> "-60.156" or "106.0531" -> "1.060.531").
+ */
+export function isReasonableIndonesiaCoordinate(lat: number, lng: number): boolean {
+  return (
+    isValidCoordinatePair(lat, lng) &&
+    lat >= -12 &&
+    lat <= 7 &&
+    lng >= 94 &&
+    lng <= 142
+  );
+}
+
+/**
+ * Parses a potentially locale-formatted coordinate string from Google Sheets.
+ * Falls back safely to NaN when ambiguous/corrupted (e.g. "1.060.531").
+ */
+export function parseRawCoordinate(raw: string | number | undefined | null): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  const trimmed = String(raw ?? '').trim().replace(',', '.');
+  if (!trimmed) return NaN;
+  // Reject multiple dots (e.g. "1.060.531" caused by Indonesian thousands formatting)
+  if ((trimmed.match(/\./g) ?? []).length > 1) return NaN;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : NaN;
+}
+
+/**
+ * Sanitizes stored mall coordinates, falling back to Cilegon Center Mall defaults
+ * whenever values are missing, NaN, or corrupted by spreadsheet locale formatting.
+ */
+export function sanitizeStoreCoordinates(
+  lat: number | string | undefined | null,
+  lng: number | string | undefined | null,
+): { latitude: number; longitude: number } {
+  const parsedLat = parseRawCoordinate(lat);
+  const parsedLng = parseRawCoordinate(lng);
+  if (isReasonableIndonesiaCoordinate(parsedLat, parsedLng)) {
+    return { latitude: parsedLat, longitude: parsedLng };
+  }
+  return {
+    latitude: DEFAULT_STORE_LATITUDE,
+    longitude: DEFAULT_STORE_LONGITUDE,
+  };
+}
+
+/**
  * Calculates great-circle distance between two GPS coordinates in meters (Haversine formula).
  */
 export function haversineDistanceMeters(
@@ -50,10 +98,14 @@ export function haversineDistanceMeters(
 }
 
 export function sanitizeRadiusMeters(radius: number | undefined | null): number {
-  if (typeof radius !== 'number' || !Number.isFinite(radius)) {
+  if (typeof radius !== 'number' || !Number.isFinite(radius) || radius <= 0) {
     return DEFAULT_CHECKIN_RADIUS_METERS;
   }
-  return Math.max(50, Math.min(2000, Math.round(radius)));
+  // Guard against Indonesian-locale corruption such as "2000000000000"
+  if (radius > 50000) {
+    return DEFAULT_CHECKIN_RADIUS_METERS;
+  }
+  return Math.max(50, Math.min(5000, Math.round(radius)));
 }
 
 /**
@@ -67,12 +119,7 @@ export function evaluateStoreGeofence(
   targetLng: number = DEFAULT_STORE_LONGITUDE,
   radiusMeters: number = DEFAULT_CHECKIN_RADIUS_METERS,
 ): GeofenceEvaluation {
-  const safeTargetLat = isValidCoordinatePair(targetLat, targetLng)
-    ? targetLat
-    : DEFAULT_STORE_LATITUDE;
-  const safeTargetLng = isValidCoordinatePair(targetLat, targetLng)
-    ? targetLng
-    : DEFAULT_STORE_LONGITUDE;
+  const safeTarget = sanitizeStoreCoordinates(targetLat, targetLng);
   const safeRadius = sanitizeRadiusMeters(radiusMeters);
 
   if (!isValidCoordinatePair(userLat, userLng)) {
@@ -81,13 +128,13 @@ export function evaluateStoreGeofence(
       withinRadius: false,
       distanceMeters: Infinity,
       radiusMeters: safeRadius,
-      targetLatitude: safeTargetLat,
-      targetLongitude: safeTargetLng,
+      targetLatitude: safeTarget.latitude,
+      targetLongitude: safeTarget.longitude,
     };
   }
 
   const dist = Math.round(
-    haversineDistanceMeters(userLat, userLng, safeTargetLat, safeTargetLng),
+    haversineDistanceMeters(userLat, userLng, safeTarget.latitude, safeTarget.longitude),
   );
 
   return {
@@ -95,7 +142,7 @@ export function evaluateStoreGeofence(
     withinRadius: dist <= safeRadius,
     distanceMeters: dist,
     radiusMeters: safeRadius,
-    targetLatitude: safeTargetLat,
-    targetLongitude: safeTargetLng,
+    targetLatitude: safeTarget.latitude,
+    targetLongitude: safeTarget.longitude,
   };
 }

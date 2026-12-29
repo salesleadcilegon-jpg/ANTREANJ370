@@ -10,6 +10,15 @@ import {
   startBuddySession,
 } from './queueLogic';
 
+import type { SmtMasterRecord } from '../types/buddyQueue';
+
+const TEST_SMT_FIXTURE: SmtMasterRecord[] = [
+  { employeeId: 'SMT-101', smtName: 'Test SMT 1', photoUrl: '', activeStatus: 'ACTIVE', role: 'LEAD_SMT', specialty: 'Living' },
+  { employeeId: 'SMT-102', smtName: 'Test SMT 2', photoUrl: '', activeStatus: 'ACTIVE', role: 'SENIOR_SMT', specialty: 'Dining' },
+  { employeeId: 'SMT-103', smtName: 'Test SMT 3', photoUrl: '', activeStatus: 'ACTIVE', role: 'SMT', specialty: 'Mattress' },
+  { employeeId: 'SMT-104', smtName: 'Test SMT 4', photoUrl: '', activeStatus: 'ACTIVE', role: 'SMT', specialty: 'Decor' },
+];
+
 // Helper to create a UTC Date matching a specific Asia/Jakarta (UTC+7) wall time
 function wibDate(dateStr: string, timeStr: string): Date {
   return new Date(`${dateStr}T${timeStr}+07:00`);
@@ -25,7 +34,7 @@ test('Default database starts with an empty daily queue until SMT logs in with G
 
 test('Scenario 1-3: Fixed Entrance Rotation L1-A -> L1-B -> L2-A, early finish does NOT reset rotation', () => {
   const t0 = wibDate('2026-12-17', '10:00:00');
-  let db = createInitialDatabase(t0, { seedQueue: true });
+  let db = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
   assert.equal(db.settings.nextDispatchIndex, 0);
 
   // 1st SMT starts -> L1-A, pointer advances to 1 (L1-B), returns nextWaitingSmt for WA reminder
@@ -80,7 +89,7 @@ test('Scenario 1-3: Fixed Entrance Rotation L1-A -> L1-B -> L2-A, early finish d
 
 test('Admin override allows starting Buddy for waiting SMT #2 while regular SMT cannot', () => {
   const t0 = wibDate('2026-12-17', '10:30:00');
-  const db = createInitialDatabase(t0, { seedQueue: true });
+  const db = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
 
   // Regular SMT cannot bypass #1
   const blocked = startBuddySession(db, {
@@ -108,7 +117,7 @@ test('Admin override allows starting Buddy for waiting SMT #2 while regular SMT 
 
 test('Pending / NO_TRANSACTION requires a reason and records pendingValue', () => {
   const t0 = wibDate('2026-12-17', '10:45:00');
-  const db = createInitialDatabase(t0, { seedQueue: true });
+  const db = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
   const s1 = startBuddySession(db, { employeeId: 'SMT-101', actor: 'SMT-101', opId: 'op-p1', now: t0 });
   assert.equal(s1.ok, true);
 
@@ -140,7 +149,7 @@ test('Pending / NO_TRANSACTION requires a reason and records pendingValue', () =
 
 test('Scenario 4 & 6 & 7: Concurrent/duplicate requests, queue tail re-entry, and transaction deduplication', () => {
   const t0 = wibDate('2026-12-17', '11:00:00');
-  const db = createInitialDatabase(t0, { seedQueue: true });
+  const db = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
 
   // First SMT starts with opId
   const s1 = startBuddySession(db, { employeeId: 'SMT-101', actor: 'SMT-101', opId: 'op-same', now: t0 });
@@ -184,7 +193,7 @@ test('Scenario 4 & 6 & 7: Concurrent/duplicate requests, queue tail re-entry, an
 
 test('Scenario 8: 22:10 WIB reached with zero active sessions -> immediate CLOSED & single final daily report', () => {
   const t0 = wibDate('2026-12-17', '14:00:00');
-  const db0 = createInitialDatabase(t0, { seedQueue: true });
+  const db0 = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
   const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: t0 });
   const c1 = completeBuddySession(s1.db, {
     sessionId: s1.data!.sessionId,
@@ -212,7 +221,7 @@ test('Scenario 8: 22:10 WIB reached with zero active sessions -> immediate CLOSE
 
 test('Scenario 9 & 10: 22:10 WIB with active sessions -> CLOSING, existing finish -> CLOSED', () => {
   const t0 = wibDate('2026-12-17', '21:55:00');
-  const db0 = createInitialDatabase(t0, { seedQueue: true });
+  const db0 = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
   const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: t0 });
   const s2 = startBuddySession(s1.db, { employeeId: 'SMT-102', actor: 'SMT-102', now: t0 });
 
@@ -263,7 +272,7 @@ test('Scenario 9 & 10: 22:10 WIB with active sessions -> CLOSING, existing finis
 
 test('Scenario 12: Next operational day clears queue (GPS login required), resets rotation to L1-A, preserves history', () => {
   const day1 = wibDate('2026-12-17', '21:00:00');
-  const db0 = createInitialDatabase(day1, { seedQueue: true });
+  const db0 = createInitialDatabase(day1, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
   const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: day1 });
   const c1 = completeBuddySession(s1.db, {
     sessionId: s1.data!.sessionId,

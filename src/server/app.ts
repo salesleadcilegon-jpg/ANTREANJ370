@@ -20,8 +20,8 @@ import {
 import type { PublicQueueSnapshot, SmtMasterRecord, StandbySlotConfig } from '../types/buddyQueue';
 import {
   evaluateStoreGeofence,
-  isValidCoordinatePair,
   sanitizeRadiusMeters,
+  sanitizeStoreCoordinates,
 } from '../utils/geofence';
 import { normalizePhotoUrl } from '../utils/photoUrl';
 import {
@@ -42,13 +42,17 @@ import {
   type AuthenticatedRequest,
 } from './auth';
 import {
+  filterOrphanedDummyQueue,
   getConfiguredSpreadsheetId,
   getPersistenceMode,
   hydrateDatabaseFromGoogleSheet,
+  mergeRemoteAndLocalDb,
+  mergeSmtMasterPreserveWhatsapp,
   mutateEnvelope,
   pullSmtMasterFromGoogleSheet,
   pushSnapshotWithOAuthToken,
   readEnvelope,
+  saveSmtWhatsappToGas,
 } from './sheetsAdapter';
 import { attachRealtimeClient, broadcastSnapshotUpdate } from './realtimeHub';
 import { synthesizeVoiceStudioAnnouncement } from './ttsStudio';
@@ -313,14 +317,23 @@ export function createApiHandler(): ApiRequestHandler {
           return;
         }
 
-        const targetWa = normalizeWhatsappNumber(smt.whatsappNumber);
+        const rawInputWa =
+          typeof body.whatsappNumber === 'string' ? body.whatsappNumber.trim() : '';
+        const normalizedInputWa = normalizeWhatsappNumber(rawInputWa);
+        const existingWa = normalizeWhatsappNumber(smt.whatsappNumber);
+        const targetWa = normalizedInputWa || existingWa;
         if (!targetWa) {
           sendJson(res, 400, {
             ok: false,
             code: 'MISSING_WHATSAPP',
-            error: `Nomor WhatsApp untuk ${smt.smtName} belum diisi di sheet SMT_MASTER kolom G. Minta Admin melengkapi nomor WA terlebih dahulu.`,
+            error: `Nomor WhatsApp untuk ${smt.smtName} belum diisi. Ketik nomor WhatsApp aktif Anda di kolom di atas agar otomatis tersimpan ke SMT_MASTER kolom G.`,
           });
           return;
+        }
+        const shouldSaveWa = Boolean(normalizedInputWa && normalizedInputWa !== existingWa);
+        let waSavedToSheet: boolean | undefined;
+        if (shouldSaveWa) {
+          waSavedToSheet = await saveSmtWhatsappToGas(smt.employeeId, targetWa);
         }
 
         const otpCode = String(crypto.randomInt(100000, 1000000));
@@ -344,6 +357,20 @@ export function createApiHandler(): ApiRequestHandler {
         });
 
         await mutateEnvelope(async (curr) => {
+          if (shouldSaveWa) {
+            const targetProfile = curr.db.smtMaster.find((s) => s.employeeId === smt.employeeId);
+            if (targetProfile) {
+              targetProfile.whatsappNumber = targetWa;
+              curr.db.auditLog.unshift({
+                id: `AUD-${Date.now()}`,
+                timestamp: getWibParts(new Date()).isoWib,
+                user: smt.smtName,
+                action: 'UPDATE_SMT_WHATSAPP_COL_G',
+                previousValue: existingWa ? maskWhatsappNumber(existingWa) : 'EMPTY',
+                newValue: maskWhatsappNumber(targetWa),
+              });
+            }
+          }
           if (!curr.credentials.smtOtpChallenges) {
             curr.credentials.smtOtpChallenges = {};
           }
@@ -364,6 +391,8 @@ export function createApiHandler(): ApiRequestHandler {
         sendJson(res, 200, {
           ok: true,
           maskedPhone: maskWhatsappNumber(targetWa),
+          savedWhatsapp: shouldSaveWa,
+          waSavedToSheet,
           deliveryStatus: waLog.status,
           deliveryMode: gatewayConfigured ? 'AUTO_GATEWAY' : 'MANUAL_WA_LINK',
           provider: waLog.provider,
@@ -1373,10 +1402,11 @@ export function createApiHandler(): ApiRequestHandler {
         const out = await mutateEnvelope(async (env) => {
           const wib = getWibParts(new Date());
           const prevCount = env.db.smtMaster.length;
-          env.db.smtMaster = pulled.records;
+          const mergedMaster = mergeSmtMasterPreserveWhatsapp(pulled.records, env.db.smtMaster);
+          env.db.smtMaster = mergedMaster;
+          env.db.dailyQueue = filterOrphanedDummyQueue(env.db.dailyQueue, mergedMaster);
 
-          const nameById = new Map(pulled.records.map((r) => [r.employeeId, r.smtName]));
-          const opDate = env.db.settings.operationalDate;
+          const nameById = new Map(mergedMaster.map((r) => [r.employeeId, r.smtName]));
 
           // Sync names for existing queue entries today
           for (const q of env.db.dailyQueue) {
@@ -1438,7 +1468,7 @@ export function createApiHandler(): ApiRequestHandler {
         }
 
         const out = await mutateEnvelope(async (env) => {
-          env.db = hydrated.db;
+          env.db = mergeRemoteAndLocalDb(env.db, hydrated.db);
           return { envelope: env, changed: true, result: env.db };
         });
 
@@ -1564,13 +1594,10 @@ export function createApiHandler(): ApiRequestHandler {
           if (closingTimeWib && /^\d{2}:\d{2}$/.test(closingTimeWib)) {
             env.db.settings.closingTimeWib = closingTimeWib;
           }
-          if (
-            storeLatitude !== undefined &&
-            storeLongitude !== undefined &&
-            isValidCoordinatePair(storeLatitude, storeLongitude)
-          ) {
-            env.db.settings.storeLatitude = Number(storeLatitude.toFixed(6));
-            env.db.settings.storeLongitude = Number(storeLongitude.toFixed(6));
+          if (storeLatitude !== undefined && storeLongitude !== undefined) {
+            const safeCoords = sanitizeStoreCoordinates(storeLatitude, storeLongitude);
+            env.db.settings.storeLatitude = Number(safeCoords.latitude.toFixed(6));
+            env.db.settings.storeLongitude = Number(safeCoords.longitude.toFixed(6));
           }
           if (checkInRadiusMeters !== undefined && Number.isFinite(checkInRadiusMeters)) {
             env.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(checkInRadiusMeters);

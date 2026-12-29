@@ -24,49 +24,13 @@ interface CinemaSlide {
   fallbackUrl: string;
 }
 
-const FALLBACK_PORTRAITS = [
-  {
-    employeeId: 'SMT-101',
-    smtName: 'Rizky Pratama',
-    role: 'Senior SMT',
-    specialty: 'Living & Sofa',
-    url: smtRizkyFallback,
-  },
-  {
-    employeeId: 'SMT-102',
-    smtName: 'Nadia Kusuma',
-    role: 'SMT',
-    specialty: 'Bedroom & Mattress',
-    url: smtNadiaFallback,
-  },
-  {
-    employeeId: 'SMT-103',
-    smtName: 'Fajar Hidayat',
-    role: 'SMT',
-    specialty: 'Dining & Kitchen',
-    url: smtFajarFallback,
-  },
-  {
-    employeeId: 'SMT-104',
-    smtName: 'Siti Rahma',
-    role: 'Senior SMT',
-    specialty: 'Lighting & Decor',
-    url: smtSitiFallback,
-  },
-  {
-    employeeId: 'SMT-105',
-    smtName: 'Bagas Saputra',
-    role: 'SMT',
-    specialty: 'Commercial & Office',
-    url: smtBagasFallback,
-  },
-  {
-    employeeId: 'SMT-106',
-    smtName: 'Dewi Lestari',
-    role: 'SMT',
-    specialty: 'Storage & Wardrobe',
-    url: smtDewiFallback,
-  },
+const FALLBACK_PORTRAIT_URLS = [
+  smtRizkyFallback,
+  smtNadiaFallback,
+  smtFajarFallback,
+  smtSitiFallback,
+  smtBagasFallback,
+  smtDewiFallback,
 ];
 
 const TEASER_DURATION_MS = 12000;
@@ -92,19 +56,8 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
 
   const slides = useMemo<CinemaSlide[]>(() => {
     const activeSmts = (snapshot?.smtMaster ?? []).filter((s) => s.activeStatus === 'ACTIVE');
-    if (activeSmts.length === 0) {
-      return FALLBACK_PORTRAITS.map((p) => ({
-        employeeId: p.employeeId,
-        smtName: p.smtName,
-        role: p.role,
-        specialty: p.specialty,
-        photoUrl: p.url,
-        fallbackUrl: p.url,
-      }));
-    }
-
     return activeSmts.slice(0, 8).map((s, idx) => {
-      const fallback = FALLBACK_PORTRAITS[idx % FALLBACK_PORTRAITS.length].url;
+      const fallback = FALLBACK_PORTRAIT_URLS[idx % FALLBACK_PORTRAIT_URLS.length];
       const resolved = normalizePhotoUrl(s.photoUrl);
       return {
         employeeId: s.employeeId,
@@ -165,7 +118,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
     slides.length - 1,
     Math.max(0, Math.floor((elapsedMs - INTRO_TITLE_END_MS) / slideDurationMs)),
   );
-  const activeSlide = slides[activeSlideIndex] ?? slides[0];
+  const activeSlide: CinemaSlide | null = slides[activeSlideIndex] ?? slides[0] ?? null;
   const resolveSrc = (slide: CinemaSlide) =>
     failedUrls[slide.photoUrl] ? slide.fallbackUrl : slide.photoUrl;
 
@@ -183,24 +136,26 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
     >
       {/* Blurred Ambient Cinema Backdrop */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        <AnimatePresence mode="sync">
-          <motion.img
-            key={`bg-${activeSlide.employeeId}-${phase}`}
-            src={resolveSrc(activeSlide)}
-            alt=""
-            referrerPolicy="no-referrer"
-            onError={() =>
-              setFailedUrls((prev) =>
-                prev[activeSlide.photoUrl] ? prev : { ...prev, [activeSlide.photoUrl]: true },
-              )
-            }
-            initial={{ opacity: 0 }}
-            animate={{ opacity: phase === 'intro' ? 0.22 : 0.34 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.7 }}
-            className="absolute inset-0 w-full h-full object-cover object-top scale-110 blur-2xl"
-          />
-        </AnimatePresence>
+        {activeSlide && (
+          <AnimatePresence mode="sync">
+            <motion.img
+              key={`bg-${activeSlide.employeeId}-${phase}`}
+              src={resolveSrc(activeSlide)}
+              alt=""
+              referrerPolicy="no-referrer"
+              onError={() =>
+                setFailedUrls((prev) =>
+                  prev[activeSlide.photoUrl] ? prev : { ...prev, [activeSlide.photoUrl]: true },
+                )
+              }
+              initial={{ opacity: 0 }}
+              animate={{ opacity: phase === 'intro' ? 0.22 : 0.34 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.7 }}
+              className="absolute inset-0 w-full h-full object-cover object-top scale-110 blur-2xl"
+            />
+          </AnimatePresence>
+        )}
         <div className="cinema-vignette absolute inset-0" />
         <div
           className="absolute -bottom-32 -left-24 w-[420px] h-[420px] rounded-full opacity-25"
@@ -263,7 +218,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
                 Disiplin Rotasi · Presisi Pelayanan · Informa Cilegon
               </p>
             </motion.div>
-          ) : phase === 'reel' ? (
+          ) : phase === 'reel' && activeSlide ? (
             <motion.div
               key={`cinema-slide-${activeSlide.employeeId}`}
               initial={{ opacity: 0, x: prefersReducedMotion ? 0 : 22 }}
@@ -402,7 +357,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
         <div className="max-w-5xl mx-auto space-y-2.5">
           <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#EADBBF]/75">
             <span className="truncate font-semibold text-[#EADBBF]">
-              {phase === 'intro'
+              {phase === 'intro' || !activeSlide
                 ? 'Opening Credits'
                 : phase === 'finale'
                   ? 'Ensemble · Informa Cilegon'

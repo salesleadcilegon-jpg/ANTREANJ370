@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateCrPercent, generateWeeklyInsights } from './weeklyInsights';
-import { DEFAULT_SMT_MASTER } from '../shared/queueLogic';
 import type {
   BuddySessionRecord,
+  SmtMasterRecord,
   SmtSalesMtdRecord,
   TransactionRecord,
 } from '../types/buddyQueue';
+
+const TEST_SMT_MASTER: SmtMasterRecord[] = [
+  { employeeId: 'SMT-101', smtName: 'Rizky Pratama', photoUrl: '', activeStatus: 'ACTIVE', role: 'LEAD_SMT', specialty: 'Living' },
+  { employeeId: 'SMT-102', smtName: 'Nadia Kusuma', photoUrl: '', activeStatus: 'ACTIVE', role: 'SENIOR_SMT', specialty: 'Dining' },
+];
 
 test('calculateCrPercent computes accurate Conversion Rate from completed buddy sessions', () => {
   assert.equal(calculateCrPercent(0, 0), 0);
@@ -109,7 +114,7 @@ test('generateWeeklyInsights computes Fpro, Comser, Pending value, and compares 
   ];
 
   const report = generateWeeklyInsights({
-    smtMaster: DEFAULT_SMT_MASTER,
+    smtMaster: TEST_SMT_MASTER,
     sessions,
     transactions,
     smtSalesMtd,

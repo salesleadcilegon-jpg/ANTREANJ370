@@ -50,72 +50,7 @@ export const DEFAULT_REMINDER_ACCOUNT: ReminderAccountConfig = {
   whatsappNumber: '62817110174',
 };
 
-export const DEFAULT_SMT_MASTER: SmtMasterRecord[] = [
-  {
-    employeeId: 'SMT-101',
-    smtName: 'Rizky Pratama',
-    photoUrl: '/src/assets/images/smt_rizky_portrait_1797516624465.jpg',
-    activeStatus: 'ACTIVE',
-    role: 'LEAD_SMT',
-    specialty: 'Living & Sofa Specialist',
-  },
-  {
-    employeeId: 'SMT-102',
-    smtName: 'Nadia Kusuma',
-    photoUrl: '/src/assets/images/smt_nadia_portrait_1797516627407.jpg',
-    activeStatus: 'ACTIVE',
-    role: 'SENIOR_SMT',
-    specialty: 'Dining & Kitchen Design',
-  },
-  {
-    employeeId: 'SMT-103',
-    smtName: 'Fajar Ramadhan',
-    photoUrl: '/src/assets/images/smt_fajar_portrait_1797516628524.jpg',
-    activeStatus: 'ACTIVE',
-    role: 'SMT',
-    specialty: 'Mattress & Bedroom',
-  },
-  {
-    employeeId: 'SMT-104',
-    smtName: 'Siti Rahmawati',
-    photoUrl: '/src/assets/images/smt_siti_portrait_1797516628817.jpg',
-    activeStatus: 'ACTIVE',
-    role: 'SENIOR_SMT',
-    specialty: 'Ashley & Nordia Collection',
-  },
-  {
-    employeeId: 'SMT-105',
-    smtName: 'Bagas Saputra',
-    photoUrl: '/src/assets/images/smt_bagas_portrait_1797516628001.jpg',
-    activeStatus: 'ACTIVE',
-    role: 'SMT',
-    specialty: 'Home Organizer & Decor',
-  },
-  {
-    employeeId: 'SMT-106',
-    smtName: 'Dewi Lestari',
-    photoUrl: '/src/assets/images/smt_dewi_portrait_1797516630924.jpg',
-    activeStatus: 'ACTIVE',
-    role: 'SMT',
-    specialty: 'Table & Cabinet Series',
-  },
-  {
-    employeeId: 'SMT-107',
-    smtName: 'Andika Wijaya',
-    photoUrl: '',
-    activeStatus: 'ACTIVE',
-    role: 'SMT',
-    specialty: 'Commercial & Office Furn',
-  },
-  {
-    employeeId: 'SMT-108',
-    smtName: 'Putri Maharani',
-    photoUrl: '',
-    activeStatus: 'ACTIVE',
-    role: 'SMT',
-    specialty: 'Kids Space & KELS',
-  },
-];
+export const DEFAULT_SMT_MASTER: SmtMasterRecord[] = [];
 
 function makeId(prefix: string, seq: number | string, now: Date): string {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -129,11 +64,12 @@ export function cloneDb(db: BuddyQueueDatabase): BuddyQueueDatabase {
 
 export function createInitialDatabase(
   now: Date = new Date(),
-  options?: { seedQueue?: boolean },
+  options?: { seedQueue?: boolean; smtMaster?: SmtMasterRecord[] },
 ): BuddyQueueDatabase {
   const wib = getWibParts(now);
   const seedQueue = Boolean(options?.seedQueue);
-  const activeSmts = DEFAULT_SMT_MASTER.filter((s) => s.activeStatus === 'ACTIVE');
+  const sourceMaster = options?.smtMaster ?? DEFAULT_SMT_MASTER;
+  const activeSmts = sourceMaster.filter((s) => s.activeStatus === 'ACTIVE');
 
   const dailyQueue: DailyQueueEntry[] = seedQueue
     ? activeSmts.map((smt, idx) => ({
@@ -179,7 +115,7 @@ export function createInitialDatabase(
       checkInRadiusMeters: DEFAULT_CHECKIN_RADIUS_METERS,
       slots: cloneDbSlots(DEFAULT_STANDBY_SLOTS),
     },
-    smtMaster: JSON.parse(JSON.stringify(DEFAULT_SMT_MASTER)) as SmtMasterRecord[],
+    smtMaster: JSON.parse(JSON.stringify(sourceMaster)) as SmtMasterRecord[],
     reminderAccount: { ...DEFAULT_REMINDER_ACCOUNT },
     reminderLogs: [],
     smtSalesMtd: [],

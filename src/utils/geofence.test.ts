@@ -6,6 +6,8 @@ import {
   DEFAULT_STORE_LONGITUDE,
   evaluateStoreGeofence,
   haversineDistanceMeters,
+  sanitizeRadiusMeters,
+  sanitizeStoreCoordinates,
 } from './geofence';
 
 test('exact Cilegon Center Mall coordinate is 0m and within radius', () => {
@@ -35,7 +37,7 @@ test('coordinate ~100m away inside mall parking is accepted', () => {
   assert.ok(res.distanceMeters > 85 && res.distanceMeters < 115);
 });
 
-test('coordinate 500m away outside mall is rejected', () => {
+test('coordinate 500m away outside mall is rejected when radius is 200m', () => {
   const res = evaluateStoreGeofence(
     DEFAULT_STORE_LATITUDE + 0.0045,
     DEFAULT_STORE_LONGITUDE,
@@ -52,6 +54,17 @@ test('invalid coordinates are safely rejected', () => {
   const res = evaluateStoreGeofence(Number.NaN, 106.0699);
   assert.equal(res.validCoordinates, false);
   assert.equal(res.withinRadius, false);
+});
+
+test('corrupted Indonesian-locale coordinates and radius recover to Cilegon Center Mall defaults', () => {
+  const coords = sanitizeStoreCoordinates('-60.156', '1.060.531');
+  assert.equal(coords.latitude, DEFAULT_STORE_LATITUDE);
+  assert.equal(coords.longitude, DEFAULT_STORE_LONGITUDE);
+  assert.equal(sanitizeRadiusMeters(2000000000000), DEFAULT_CHECKIN_RADIUS_METERS);
+
+  const valid = sanitizeStoreCoordinates('-6.0246', '106.0699');
+  assert.equal(valid.latitude, -6.0246);
+  assert.equal(valid.longitude, 106.0699);
 });
 
 test('haversineDistanceMeters matches known Jakarta-Cilegon range', () => {

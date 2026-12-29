@@ -5680,13 +5680,35 @@ import { fileURLToPath } from "node:url";
 // src/utils/geofence.ts
 var DEFAULT_STORE_LATITUDE = -6.0246;
 var DEFAULT_STORE_LONGITUDE = 106.0699;
-var DEFAULT_CHECKIN_RADIUS_METERS = 200;
+var DEFAULT_CHECKIN_RADIUS_METERS = 500;
 var EARTH_RADIUS_METERS = 6371e3;
 function toRadians(deg) {
   return deg * Math.PI / 180;
 }
 function isValidCoordinatePair(lat, lng) {
   return Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+function isReasonableIndonesiaCoordinate(lat, lng) {
+  return isValidCoordinatePair(lat, lng) && lat >= -12 && lat <= 7 && lng >= 94 && lng <= 142;
+}
+function parseRawCoordinate(raw) {
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : NaN;
+  const trimmed = String(raw ?? "").trim().replace(",", ".");
+  if (!trimmed) return NaN;
+  if ((trimmed.match(/\./g) ?? []).length > 1) return NaN;
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : NaN;
+}
+function sanitizeStoreCoordinates(lat, lng) {
+  const parsedLat = parseRawCoordinate(lat);
+  const parsedLng = parseRawCoordinate(lng);
+  if (isReasonableIndonesiaCoordinate(parsedLat, parsedLng)) {
+    return { latitude: parsedLat, longitude: parsedLng };
+  }
+  return {
+    latitude: DEFAULT_STORE_LATITUDE,
+    longitude: DEFAULT_STORE_LONGITUDE
+  };
 }
 function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
   const dLat = toRadians(lat2 - lat1);
@@ -5696,14 +5718,16 @@ function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
   return EARTH_RADIUS_METERS * c;
 }
 function sanitizeRadiusMeters(radius) {
-  if (typeof radius !== "number" || !Number.isFinite(radius)) {
+  if (typeof radius !== "number" || !Number.isFinite(radius) || radius <= 0) {
     return DEFAULT_CHECKIN_RADIUS_METERS;
   }
-  return Math.max(50, Math.min(2e3, Math.round(radius)));
+  if (radius > 5e4) {
+    return DEFAULT_CHECKIN_RADIUS_METERS;
+  }
+  return Math.max(50, Math.min(5e3, Math.round(radius)));
 }
 function evaluateStoreGeofence(userLat, userLng, targetLat = DEFAULT_STORE_LATITUDE, targetLng = DEFAULT_STORE_LONGITUDE, radiusMeters = DEFAULT_CHECKIN_RADIUS_METERS) {
-  const safeTargetLat = isValidCoordinatePair(targetLat, targetLng) ? targetLat : DEFAULT_STORE_LATITUDE;
-  const safeTargetLng = isValidCoordinatePair(targetLat, targetLng) ? targetLng : DEFAULT_STORE_LONGITUDE;
+  const safeTarget = sanitizeStoreCoordinates(targetLat, targetLng);
   const safeRadius = sanitizeRadiusMeters(radiusMeters);
   if (!isValidCoordinatePair(userLat, userLng)) {
     return {
@@ -5711,20 +5735,20 @@ function evaluateStoreGeofence(userLat, userLng, targetLat = DEFAULT_STORE_LATIT
       withinRadius: false,
       distanceMeters: Infinity,
       radiusMeters: safeRadius,
-      targetLatitude: safeTargetLat,
-      targetLongitude: safeTargetLng
+      targetLatitude: safeTarget.latitude,
+      targetLongitude: safeTarget.longitude
     };
   }
   const dist = Math.round(
-    haversineDistanceMeters(userLat, userLng, safeTargetLat, safeTargetLng)
+    haversineDistanceMeters(userLat, userLng, safeTarget.latitude, safeTarget.longitude)
   );
   return {
     validCoordinates: true,
     withinRadius: dist <= safeRadius,
     distanceMeters: dist,
     radiusMeters: safeRadius,
-    targetLatitude: safeTargetLat,
-    targetLongitude: safeTargetLng
+    targetLatitude: safeTarget.latitude,
+    targetLongitude: safeTarget.longitude
   };
 }
 
@@ -5842,72 +5866,7 @@ var DEFAULT_REMINDER_ACCOUNT = {
   storeName: "INFORMA CILEGON",
   whatsappNumber: "62817110174"
 };
-var DEFAULT_SMT_MASTER = [
-  {
-    employeeId: "SMT-101",
-    smtName: "Rizky Pratama",
-    photoUrl: "/src/assets/images/smt_rizky_portrait_1797516624465.jpg",
-    activeStatus: "ACTIVE",
-    role: "LEAD_SMT",
-    specialty: "Living & Sofa Specialist"
-  },
-  {
-    employeeId: "SMT-102",
-    smtName: "Nadia Kusuma",
-    photoUrl: "/src/assets/images/smt_nadia_portrait_1797516627407.jpg",
-    activeStatus: "ACTIVE",
-    role: "SENIOR_SMT",
-    specialty: "Dining & Kitchen Design"
-  },
-  {
-    employeeId: "SMT-103",
-    smtName: "Fajar Ramadhan",
-    photoUrl: "/src/assets/images/smt_fajar_portrait_1797516628524.jpg",
-    activeStatus: "ACTIVE",
-    role: "SMT",
-    specialty: "Mattress & Bedroom"
-  },
-  {
-    employeeId: "SMT-104",
-    smtName: "Siti Rahmawati",
-    photoUrl: "/src/assets/images/smt_siti_portrait_1797516628817.jpg",
-    activeStatus: "ACTIVE",
-    role: "SENIOR_SMT",
-    specialty: "Ashley & Nordia Collection"
-  },
-  {
-    employeeId: "SMT-105",
-    smtName: "Bagas Saputra",
-    photoUrl: "/src/assets/images/smt_bagas_portrait_1797516628001.jpg",
-    activeStatus: "ACTIVE",
-    role: "SMT",
-    specialty: "Home Organizer & Decor"
-  },
-  {
-    employeeId: "SMT-106",
-    smtName: "Dewi Lestari",
-    photoUrl: "/src/assets/images/smt_dewi_portrait_1797516630924.jpg",
-    activeStatus: "ACTIVE",
-    role: "SMT",
-    specialty: "Table & Cabinet Series"
-  },
-  {
-    employeeId: "SMT-107",
-    smtName: "Andika Wijaya",
-    photoUrl: "",
-    activeStatus: "ACTIVE",
-    role: "SMT",
-    specialty: "Commercial & Office Furn"
-  },
-  {
-    employeeId: "SMT-108",
-    smtName: "Putri Maharani",
-    photoUrl: "",
-    activeStatus: "ACTIVE",
-    role: "SMT",
-    specialty: "Kids Space & KELS"
-  }
-];
+var DEFAULT_SMT_MASTER = [];
 function makeId(prefix, seq, now) {
   const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
   const ts = now.getTime().toString(36).toUpperCase();
@@ -5919,7 +5878,8 @@ function cloneDb(db) {
 function createInitialDatabase(now = /* @__PURE__ */ new Date(), options) {
   const wib = getWibParts(now);
   const seedQueue = Boolean(options?.seedQueue);
-  const activeSmts = DEFAULT_SMT_MASTER.filter((s) => s.activeStatus === "ACTIVE");
+  const sourceMaster = options?.smtMaster ?? DEFAULT_SMT_MASTER;
+  const activeSmts = sourceMaster.filter((s) => s.activeStatus === "ACTIVE");
   const dailyQueue = seedQueue ? activeSmts.map((smt, idx) => ({
     queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, "0")}`,
     date: wib.date,
@@ -5958,7 +5918,7 @@ function createInitialDatabase(now = /* @__PURE__ */ new Date(), options) {
       checkInRadiusMeters: DEFAULT_CHECKIN_RADIUS_METERS,
       slots: cloneDbSlots(DEFAULT_STANDBY_SLOTS)
     },
-    smtMaster: JSON.parse(JSON.stringify(DEFAULT_SMT_MASTER)),
+    smtMaster: JSON.parse(JSON.stringify(sourceMaster)),
     reminderAccount: { ...DEFAULT_REMINDER_ACCOUNT },
     reminderLogs: [],
     smtSalesMtd: [],
@@ -6998,10 +6958,12 @@ async function ensureLocalDataFile() {
     const raw = await fs.readFile(DATA_FILE, "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && parsed.db && parsed.credentials) {
-      if (!isValidCoordinatePair(parsed.db.settings.storeLatitude, parsed.db.settings.storeLongitude)) {
-        parsed.db.settings.storeLatitude = DEFAULT_STORE_LATITUDE;
-        parsed.db.settings.storeLongitude = DEFAULT_STORE_LONGITUDE;
-      }
+      const safeCoords = sanitizeStoreCoordinates(
+        parsed.db.settings.storeLatitude,
+        parsed.db.settings.storeLongitude
+      );
+      parsed.db.settings.storeLatitude = safeCoords.latitude;
+      parsed.db.settings.storeLongitude = safeCoords.longitude;
       parsed.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(
         parsed.db.settings.checkInRadiusMeters
       );
@@ -7018,11 +6980,11 @@ async function ensureLocalDataFile() {
         parsed.credentials.smtOtpChallenges = {};
       }
       memoryEnvelopeFallback = parsed;
-      if (!hasAttemptedInitialHydration && parsed.db.buddySessions.length === 0) {
+      if (!hasAttemptedInitialHydration) {
         hasAttemptedInitialHydration = true;
         const hydrated2 = await hydrateDatabaseFromGoogleSheet().catch(() => null);
         if (hydrated2?.ok) {
-          parsed.db = hydrated2.db;
+          parsed.db = mergeRemoteAndLocalDb(parsed.db, hydrated2.db);
           await writeLocalEnvelope(parsed);
         }
       }
@@ -7221,6 +7183,16 @@ async function pullSmtMasterFromGoogleSheet(spreadsheetIdOverride, oauthBearerTo
         if (json2.ok && Array.isArray(json2.rows)) {
           const records = parseSmtMasterRows(json2.rows);
           if (records.length > 0) {
+            const hasAnyWa = records.some((r) => Boolean(normalizeWhatsappNumber(r.whatsappNumber)));
+            if (!hasAnyWa) {
+              const csvWaMap = await fetchSmtMasterWhatsappMapFromCsv(spreadsheetId);
+              if (csvWaMap.size > 0) {
+                for (const rec of records) {
+                  const wa = csvWaMap.get(rec.employeeId);
+                  if (wa) rec.whatsappNumber = wa;
+                }
+              }
+            }
             return { ok: true, source: "gas_lockservice", spreadsheetId, records };
           }
         }
@@ -7252,6 +7224,91 @@ async function pullSmtMasterFromGoogleSheet(spreadsheetIdOverride, oauthBearerTo
 function parseCsvTable(csvText) {
   if (!csvText.trim() || csvText.trim().startsWith("<!DOCTYPE")) return [];
   return csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map(parseCsvLine);
+}
+var LEGACY_DUMMY_EMPLOYEE_RE = /^SMT-10[1-8]$/i;
+function filterOrphanedDummyQueue(queue, smtMaster) {
+  if (smtMaster.length === 0) return queue;
+  const validIds = new Set(smtMaster.map((s) => s.employeeId.toUpperCase()));
+  return queue.filter((q) => {
+    const id = q.employeeId.toUpperCase();
+    if (LEGACY_DUMMY_EMPLOYEE_RE.test(id) && !validIds.has(id)) {
+      return false;
+    }
+    return true;
+  });
+}
+async function fetchSmtMasterWhatsappMapFromCsv(spreadsheetId) {
+  const waMap = /* @__PURE__ */ new Map();
+  for (const sheetTab of ["SMT_MASTER", "SMT MASTER"]) {
+    try {
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&range=A1:G200`;
+      const resp = await fetch(url, { redirect: "follow" });
+      if (!resp.ok) continue;
+      const csvText = await resp.text();
+      const rows = parseCsvTable(csvText);
+      const parsed = parseSmtMasterRows(rows);
+      for (const rec of parsed) {
+        const wa = normalizeWhatsappNumber(rec.whatsappNumber);
+        if (wa) waMap.set(rec.employeeId.toUpperCase(), wa);
+      }
+      if (waMap.size > 0) break;
+    } catch {
+    }
+  }
+  return waMap;
+}
+function mergeSmtMasterPreserveWhatsapp(primary, fallback) {
+  if (primary.length === 0) return fallback;
+  const fallbackWaById = /* @__PURE__ */ new Map();
+  for (const rec of fallback) {
+    const wa = normalizeWhatsappNumber(rec.whatsappNumber);
+    if (wa) fallbackWaById.set(rec.employeeId.toUpperCase(), wa);
+  }
+  return primary.map((rec) => {
+    const cleanPrimary = normalizeWhatsappNumber(rec.whatsappNumber);
+    if (cleanPrimary) {
+      return { ...rec, whatsappNumber: cleanPrimary };
+    }
+    const kept = fallbackWaById.get(rec.employeeId.toUpperCase());
+    return kept ? { ...rec, whatsappNumber: kept } : rec;
+  });
+}
+function mergeRemoteAndLocalDb(localDb, remoteDb) {
+  const merged = structuredClone(remoteDb);
+  merged.smtMaster = mergeSmtMasterPreserveWhatsapp(remoteDb.smtMaster, localDb.smtMaster);
+  const safeCoords = sanitizeStoreCoordinates(
+    merged.settings.storeLatitude,
+    merged.settings.storeLongitude
+  );
+  merged.settings.storeLatitude = safeCoords.latitude;
+  merged.settings.storeLongitude = safeCoords.longitude;
+  merged.settings.checkInRadiusMeters = sanitizeRadiusMeters(merged.settings.checkInRadiusMeters);
+  const sameDay = remoteDb.settings.operationalDate === localDb.settings.operationalDate;
+  if (sameDay) {
+    const remoteValidQueue = filterOrphanedDummyQueue(remoteDb.dailyQueue, merged.smtMaster);
+    const localValidQueue = filterOrphanedDummyQueue(localDb.dailyQueue, merged.smtMaster);
+    if (remoteValidQueue.length === 0 && localValidQueue.length > 0) {
+      merged.dailyQueue = localValidQueue;
+      merged.nextQueueSequence = Math.max(merged.nextQueueSequence, localDb.nextQueueSequence);
+    } else {
+      merged.dailyQueue = remoteValidQueue;
+    }
+    if (remoteDb.buddySessions.length === 0 && localDb.buddySessions.length > 0) {
+      merged.buddySessions = localDb.buddySessions;
+    }
+    if (remoteDb.transactions.length === 0 && localDb.transactions.length > 0) {
+      merged.transactions = localDb.transactions;
+    }
+    if (merged.announcements.length === 0 && localDb.announcements.length > 0) {
+      merged.announcements = localDb.announcements;
+    }
+  } else {
+    merged.dailyQueue = filterOrphanedDummyQueue(remoteDb.dailyQueue, merged.smtMaster);
+  }
+  if (merged.smtSalesMtd.length === 0 && localDb.smtSalesMtd.length > 0) {
+    merged.smtSalesMtd = localDb.smtSalesMtd;
+  }
+  return merged;
 }
 function isHeaderRow(row, keyword) {
   if (!row || row.length === 0) return false;
@@ -7302,18 +7359,24 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
       db.settings.lastClosingTimestamp = val || null;
     }
     if (key === "store_latitude") {
-      const n = Number(val);
-      if (Number.isFinite(n) && n >= -90 && n <= 90) db.settings.storeLatitude = n;
+      const safe = sanitizeStoreCoordinates(val, db.settings.storeLongitude);
+      db.settings.storeLatitude = safe.latitude;
     }
     if (key === "store_longitude") {
-      const n = Number(val);
-      if (Number.isFinite(n) && n >= -180 && n <= 180) db.settings.storeLongitude = n;
+      const safe = sanitizeStoreCoordinates(db.settings.storeLatitude, val);
+      db.settings.storeLongitude = safe.longitude;
     }
     if (key === "checkin_radius_meters") {
-      const n = Number(val);
-      if (Number.isFinite(n)) db.settings.checkInRadiusMeters = sanitizeRadiusMeters(n);
+      const rawDigits = Number(String(val).replace(/[^\d.-]/g, ""));
+      if (Number.isFinite(rawDigits)) {
+        db.settings.checkInRadiusMeters = sanitizeRadiusMeters(rawDigits);
+      }
     }
   }
+  const finalCoords = sanitizeStoreCoordinates(db.settings.storeLatitude, db.settings.storeLongitude);
+  db.settings.storeLatitude = finalCoords.latitude;
+  db.settings.storeLongitude = finalCoords.longitude;
+  db.settings.checkInRadiusMeters = sanitizeRadiusMeters(db.settings.checkInRadiusMeters);
   const queueRows = tabRows.DAILY_QUEUE ?? [];
   const parsedQueue = [];
   for (let i = 0; i < queueRows.length; i++) {
@@ -7337,9 +7400,10 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
       updatedAt: (r[7] ?? wib.isoWib).trim()
     });
   }
-  if (parsedQueue.length > 0) {
-    db.dailyQueue = parsedQueue;
-    const maxSeq = parsedQueue.reduce((max, q) => Math.max(max, q.queueNumber), db.nextQueueSequence - 1);
+  const cleanedQueue = filterOrphanedDummyQueue(parsedQueue, db.smtMaster);
+  if (cleanedQueue.length > 0) {
+    db.dailyQueue = cleanedQueue;
+    const maxSeq = cleanedQueue.reduce((max, q) => Math.max(max, q.queueNumber), db.nextQueueSequence - 1);
     db.nextQueueSequence = maxSeq + 1;
   }
   const normalizeEntrance = (raw, slot) => {
@@ -7513,26 +7577,51 @@ async function hydrateDatabaseFromGoogleSheet(spreadsheetIdOverride, oauthBearer
         const json2 = await resp.json().catch(() => ({}));
         if (json2.ok && json2.data && Array.isArray(json2.data.SMT_MASTER) && json2.data.SMT_MASTER.length > 0) {
           const mergedData = { ...json2.data };
+          const smtRows = mergedData.SMT_MASTER;
+          const hasAnyColG = smtRows.some((r, idx) => {
+            if (idx === 0) return false;
+            return Boolean(normalizeWhatsappNumber(r[6] ?? ""));
+          });
+          const needsColGMerge = !hasAnyColG || smtRows.every((r) => (r?.length ?? 0) < 7);
           const missingRefTabs = ["REMINDER_AKUN", "SMT_SALES"].filter(
             (t) => !Array.isArray(mergedData[t]) || mergedData[t].length === 0
           );
-          if (missingRefTabs.length > 0) {
-            await Promise.all(
-              missingRefTabs.map(async (tab) => {
-                try {
-                  const rangeParam = tab === "SMT_SALES" ? "&range=A1:T500" : "";
-                  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}${rangeParam}`;
-                  const r = await fetch(url, { redirect: "follow" });
-                  if (r.ok) {
-                    const text = await r.text();
-                    const parsedRows = parseCsvTable(text);
-                    if (parsedRows.length > 0) mergedData[tab] = parsedRows;
-                  }
-                } catch {
+          await Promise.all([
+            ...missingRefTabs.map(async (tab) => {
+              try {
+                const rangeParam = tab === "SMT_SALES" ? "&range=A1:T500" : "";
+                const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}${rangeParam}`;
+                const r = await fetch(url, { redirect: "follow" });
+                if (r.ok) {
+                  const text = await r.text();
+                  const parsedRows = parseCsvTable(text);
+                  if (parsedRows.length > 0) mergedData[tab] = parsedRows;
                 }
-              })
-            );
-          }
+              } catch {
+              }
+            }),
+            needsColGMerge ? (async () => {
+              const waMap = await fetchSmtMasterWhatsappMapFromCsv(spreadsheetId);
+              if (waMap.size > 0) {
+                mergedData.SMT_MASTER = smtRows.map((row, idx) => {
+                  if (idx === 0) {
+                    const header = [...row];
+                    while (header.length < 7) header.push("");
+                    if (!header[6]) header[6] = "WhatsApp_Number";
+                    return header;
+                  }
+                  const empId = (row[0] ?? "").trim().toUpperCase();
+                  const wa = waMap.get(empId);
+                  const padded = [...row];
+                  while (padded.length < 7) padded.push("");
+                  if (!normalizeWhatsappNumber(padded[6]) && wa) {
+                    padded[6] = wa;
+                  }
+                  return padded;
+                });
+              }
+            })() : Promise.resolve()
+          ]);
           return {
             ok: true,
             source: "gas_lockservice",
@@ -7791,7 +7880,7 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
   await sheetsRestRequest(accessToken, `${baseUrl}/values:batchUpdate`, {
     method: "POST",
     body: {
-      valueInputOption: "USER_ENTERED",
+      valueInputOption: "RAW",
       data: dataUpdates
     }
   });
@@ -7816,22 +7905,44 @@ async function syncToGasLockService(db) {
     throw new Error(`GAS LockService HTTP ${resp.status}`);
   }
 }
+async function saveSmtWhatsappToGas(employeeId, whatsappNumber) {
+  const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
+  const normalizedWa = normalizeWhatsappNumber(whatsappNumber);
+  if (!gasUrl || !employeeId || !normalizedWa) return false;
+  try {
+    const parsedUrl = new URL(gasUrl);
+    if (parsedUrl.protocol !== "https:") return false;
+    const resp = await fetch(gasUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPDATE_SMT_WA",
+        secret: process.env.GAS_SHARED_SECRET ?? "",
+        employeeId: employeeId.trim().toUpperCase(),
+        whatsappNumber: normalizedWa
+      })
+    });
+    if (!resp.ok) return false;
+    const json2 = await resp.json().catch(() => ({}));
+    return Boolean(json2.ok);
+  } catch {
+    return false;
+  }
+}
 var lastRemoteRefreshMs = 0;
 var REMOTE_REFRESH_INTERVAL_MS = 3e3;
 async function readEnvelope(options) {
   return runSerialized(async () => {
     const env2 = await ensureLocalDataFile();
-    if (options?.refreshRemoteIfStale && IS_SERVERLESS && getPersistenceMode() === "gas_lockservice" && Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS) {
+    const mode = getPersistenceMode();
+    if (options?.refreshRemoteIfStale && IS_SERVERLESS && (mode === "gas_lockservice" || mode === "google_sheets") && Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS) {
       lastRemoteRefreshMs = Date.now();
       const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
-      if (hydrated?.ok && hydrated.db.dailyQueue.length + hydrated.db.buddySessions.length > 0) {
-        const merged = hydrated.db;
-        if (merged.announcements.length === 0 && env2.db.announcements.length > 0) {
-          merged.announcements = env2.db.announcements;
-        }
+      if (hydrated?.ok) {
+        const merged = mergeRemoteAndLocalDb(env2.db, hydrated.db);
         const remoteCount = merged.buddySessions.length + merged.dailyQueue.length;
         const localCount = env2.db.buddySessions.length + env2.db.dailyQueue.length;
-        if (merged.stateVersion >= env2.db.stateVersion || remoteCount > localCount) {
+        if (merged.stateVersion >= env2.db.stateVersion || remoteCount >= localCount) {
           env2.db = merged;
           await writeLocalEnvelope(env2);
         }
@@ -33524,14 +33635,22 @@ function createApiHandler() {
           });
           return;
         }
-        const targetWa = normalizeWhatsappNumber(smt.whatsappNumber);
+        const rawInputWa = typeof body.whatsappNumber === "string" ? body.whatsappNumber.trim() : "";
+        const normalizedInputWa = normalizeWhatsappNumber(rawInputWa);
+        const existingWa = normalizeWhatsappNumber(smt.whatsappNumber);
+        const targetWa = normalizedInputWa || existingWa;
         if (!targetWa) {
           sendJson(res, 400, {
             ok: false,
             code: "MISSING_WHATSAPP",
-            error: `Nomor WhatsApp untuk ${smt.smtName} belum diisi di sheet SMT_MASTER kolom G. Minta Admin melengkapi nomor WA terlebih dahulu.`
+            error: `Nomor WhatsApp untuk ${smt.smtName} belum diisi. Ketik nomor WhatsApp aktif Anda di kolom di atas agar otomatis tersimpan ke SMT_MASTER kolom G.`
           });
           return;
+        }
+        const shouldSaveWa = Boolean(normalizedInputWa && normalizedInputWa !== existingWa);
+        let waSavedToSheet;
+        if (shouldSaveWa) {
+          waSavedToSheet = await saveSmtWhatsappToGas(smt.employeeId, targetWa);
         }
         const otpCode = String(crypto3.randomInt(1e5, 1e6));
         const expiresInSeconds = 300;
@@ -33552,6 +33671,20 @@ function createApiHandler() {
           message
         });
         await mutateEnvelope(async (curr) => {
+          if (shouldSaveWa) {
+            const targetProfile = curr.db.smtMaster.find((s) => s.employeeId === smt.employeeId);
+            if (targetProfile) {
+              targetProfile.whatsappNumber = targetWa;
+              curr.db.auditLog.unshift({
+                id: `AUD-${Date.now()}`,
+                timestamp: getWibParts(/* @__PURE__ */ new Date()).isoWib,
+                user: smt.smtName,
+                action: "UPDATE_SMT_WHATSAPP_COL_G",
+                previousValue: existingWa ? maskWhatsappNumber(existingWa) : "EMPTY",
+                newValue: maskWhatsappNumber(targetWa)
+              });
+            }
+          }
           if (!curr.credentials.smtOtpChallenges) {
             curr.credentials.smtOtpChallenges = {};
           }
@@ -33571,6 +33704,8 @@ function createApiHandler() {
         sendJson(res, 200, {
           ok: true,
           maskedPhone: maskWhatsappNumber(targetWa),
+          savedWhatsapp: shouldSaveWa,
+          waSavedToSheet,
           deliveryStatus: waLog.status,
           deliveryMode: gatewayConfigured ? "AUTO_GATEWAY" : "MANUAL_WA_LINK",
           provider: waLog.provider,
@@ -34392,9 +34527,10 @@ function createApiHandler() {
         const out = await mutateEnvelope(async (env2) => {
           const wib = getWibParts(/* @__PURE__ */ new Date());
           const prevCount = env2.db.smtMaster.length;
-          env2.db.smtMaster = pulled.records;
-          const nameById = new Map(pulled.records.map((r) => [r.employeeId, r.smtName]));
-          const opDate = env2.db.settings.operationalDate;
+          const mergedMaster = mergeSmtMasterPreserveWhatsapp(pulled.records, env2.db.smtMaster);
+          env2.db.smtMaster = mergedMaster;
+          env2.db.dailyQueue = filterOrphanedDummyQueue(env2.db.dailyQueue, mergedMaster);
+          const nameById = new Map(mergedMaster.map((r) => [r.employeeId, r.smtName]));
           for (const q of env2.db.dailyQueue) {
             const updatedName = nameById.get(q.employeeId);
             if (updatedName) {
@@ -34438,7 +34574,7 @@ function createApiHandler() {
           return;
         }
         const out = await mutateEnvelope(async (env2) => {
-          env2.db = hydrated.db;
+          env2.db = mergeRemoteAndLocalDb(env2.db, hydrated.db);
           return { envelope: env2, changed: true, result: env2.db };
         });
         sendJson(res, 200, {
@@ -34540,9 +34676,10 @@ function createApiHandler() {
           if (closingTimeWib && /^\d{2}:\d{2}$/.test(closingTimeWib)) {
             env2.db.settings.closingTimeWib = closingTimeWib;
           }
-          if (storeLatitude !== void 0 && storeLongitude !== void 0 && isValidCoordinatePair(storeLatitude, storeLongitude)) {
-            env2.db.settings.storeLatitude = Number(storeLatitude.toFixed(6));
-            env2.db.settings.storeLongitude = Number(storeLongitude.toFixed(6));
+          if (storeLatitude !== void 0 && storeLongitude !== void 0) {
+            const safeCoords = sanitizeStoreCoordinates(storeLatitude, storeLongitude);
+            env2.db.settings.storeLatitude = Number(safeCoords.latitude.toFixed(6));
+            env2.db.settings.storeLongitude = Number(safeCoords.longitude.toFixed(6));
           }
           if (checkInRadiusMeters !== void 0 && Number.isFinite(checkInRadiusMeters)) {
             env2.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(checkInRadiusMeters);
