@@ -280,20 +280,30 @@ export function QueueStage3D({
     };
     applyCameraForViewport(width, height);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    container.appendChild(renderer.domElement);
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'default',
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(width, height);
+      container.appendChild(renderer.domElement);
+    } catch (err) {
+      console.warn('[BUDDY QUEUE] Stage WebGL fallback:', err);
+      return;
+    }
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    pmrem.dispose();
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    } catch {
+      // Proceed cleanly without environment reflections on constrained GPUs
+    }
 
     const hemi = new THREE.HemisphereLight(0xfffaf0, 0xcab693, 1.05);
     const keyLight = new THREE.DirectionalLight(0xfffaf0, 1.3);
@@ -678,9 +688,18 @@ export function QueueStage3D({
     };
     window.addEventListener('resize', handleResize);
 
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+    };
+    domEl.addEventListener('webglcontextlost', handleContextLost, false);
+
     return () => {
       disposed = true;
       window.removeEventListener('resize', handleResize);
+      domEl.removeEventListener('webglcontextlost', handleContextLost);
       domEl.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);

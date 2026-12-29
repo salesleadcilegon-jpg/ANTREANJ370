@@ -15,20 +15,26 @@ function wibDate(dateStr: string, timeStr: string): Date {
   return new Date(`${dateStr}T${timeStr}+07:00`);
 }
 
+test('Default database starts with an empty daily queue until SMT logs in with GPS', () => {
+  const t0 = wibDate('2026-12-29', '09:30:00');
+  const db = createInitialDatabase(t0);
+  assert.equal(getWaitingQueue(db).length, 0);
+  assert.equal(db.reminderAccount.storeName, 'INFORMA CILEGON');
+  assert.equal(db.reminderAccount.whatsappNumber, '62817110174');
+});
+
 test('Scenario 1-3: Fixed Entrance Rotation L1-A -> L1-B -> L2-A, early finish does NOT reset rotation', () => {
   const t0 = wibDate('2026-12-17', '10:00:00');
-  let db = createInitialDatabase(t0);
+  let db = createInitialDatabase(t0, { seedQueue: true });
   assert.equal(db.settings.nextDispatchIndex, 0);
 
-  // 1st SMT starts -> L1-A, pointer advances to 1 (L1-B), next SMT gets concise VO announcement
+  // 1st SMT starts -> L1-A, pointer advances to 1 (L1-B), returns nextWaitingSmt for WA reminder
   const r1 = startBuddySession(db, { employeeId: 'SMT-101', actor: 'SMT-101', opId: 'op-1', now: t0 });
   assert.equal(r1.ok, true);
   assert.equal(r1.data?.standbySlot, 'L1-A');
   assert.equal(r1.db.settings.nextDispatchIndex, 1);
-  assert.equal(
-    r1.db.announcements[0]?.message,
-    'Kepada Nadia Kusuma, agar bersiap untuk menyambut customer di entrance utama.',
-  );
+  assert.equal(r1.nextWaitingSmt?.employeeId, 'SMT-102');
+  assert.equal(r1.nextTargetSlot?.slotCode, 'L1-B');
 
   // 2nd SMT starts -> L1-B, pointer advances to 2 (L2-A)
   const r2 = startBuddySession(r1.db, { employeeId: 'SMT-102', actor: 'SMT-102', opId: 'op-2', now: t0 });
@@ -47,17 +53,21 @@ test('Scenario 1-3: Fixed Entrance Rotation L1-A -> L1-B -> L2-A, early finish d
   assert.equal(r4Blocked.ok, false);
   assert.equal(r4Blocked.code, 'ALL_SLOTS_FULL');
 
-  // Scenario 2: SMT-102 (in L1-B) finishes early while L1-A and L2-A remain busy
+  // Scenario 2: SMT-102 (in L1-B) finishes early with Fpro & Comser while L1-A and L2-A remain busy
   const t1 = wibDate('2026-12-17', '10:25:00');
   const fin = completeBuddySession(r3.db, {
     sessionId: r2.data!.sessionId,
     outcome: 'SUCCESS',
     transactionValue: 12500000,
+    fproCount: 2,
+    comserValue: 750000,
     actor: 'SMT-102',
     opId: 'fin-1',
     now: t1,
   });
   assert.equal(fin.ok, true);
+  assert.equal(fin.data?.session.fproCount, 2);
+  assert.equal(fin.data?.session.comserValue, 750000);
   // Pointer must still be 0 (L1-A), NOT reset!
   assert.equal(fin.db.settings.nextDispatchIndex, 0);
 
@@ -68,14 +78,69 @@ test('Scenario 1-3: Fixed Entrance Rotation L1-A -> L1-B -> L2-A, early finish d
   assert.equal(r4.db.settings.nextDispatchIndex, 2);
 });
 
+test('Admin override allows starting Buddy for waiting SMT #2 while regular SMT cannot', () => {
+  const t0 = wibDate('2026-12-17', '10:30:00');
+  const db = createInitialDatabase(t0, { seedQueue: true });
+
+  // Regular SMT cannot bypass #1
+  const blocked = startBuddySession(db, {
+    employeeId: 'SMT-102',
+    actor: 'SMT-102',
+    opId: 'op-smt-skip',
+    now: t0,
+  });
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.code, 'NOT_FIRST_IN_QUEUE');
+
+  // Admin override CAN start #2 when #1 forgot to click Buddy
+  const overrideRes = startBuddySession(db, {
+    employeeId: 'SMT-102',
+    actor: 'ADMIN',
+    opId: 'op-admin-override',
+    allowAdminOverride: true,
+    now: t0,
+  });
+  assert.equal(overrideRes.ok, true);
+  assert.equal(overrideRes.data?.employeeId, 'SMT-102');
+  assert.equal(overrideRes.data?.standbySlot, 'L1-A');
+  assert.equal(overrideRes.nextWaitingSmt?.employeeId, 'SMT-101');
+});
+
+test('Pending / NO_TRANSACTION requires a reason and records pendingValue', () => {
+  const t0 = wibDate('2026-12-17', '10:45:00');
+  const db = createInitialDatabase(t0, { seedQueue: true });
+  const s1 = startBuddySession(db, { employeeId: 'SMT-101', actor: 'SMT-101', opId: 'op-p1', now: t0 });
+  assert.equal(s1.ok, true);
+
+  const missingReason = completeBuddySession(s1.db, {
+    sessionId: s1.data!.sessionId,
+    outcome: 'NO_TRANSACTION',
+    pendingValue: 4500000,
+    pendingReason: '   ',
+    actor: 'SMT-101',
+    opId: 'op-p-bad',
+    now: wibDate('2026-12-17', '11:00:00'),
+  });
+  assert.equal(missingReason.ok, false);
+  assert.equal(missingReason.code, 'MISSING_PENDING_REASON');
+
+  const okPending = completeBuddySession(s1.db, {
+    sessionId: s1.data!.sessionId,
+    outcome: 'NO_TRANSACTION',
+    pendingValue: 4500000,
+    pendingReason: 'Customer cek ukuran ruangan dulu',
+    actor: 'SMT-101',
+    opId: 'op-p-ok',
+    now: wibDate('2026-12-17', '11:02:00'),
+  });
+  assert.equal(okPending.ok, true);
+  assert.equal(okPending.data?.session.pendingValue, 4500000);
+  assert.equal(okPending.data?.session.pendingReason, 'Customer cek ukuran ruangan dulu');
+});
+
 test('Scenario 4 & 6 & 7: Concurrent/duplicate requests, queue tail re-entry, and transaction deduplication', () => {
   const t0 = wibDate('2026-12-17', '11:00:00');
-  const db = createInitialDatabase(t0);
-
-  // Non-first SMT trying to claim simultaneously is rejected
-  const wrongOrder = startBuddySession(db, { employeeId: 'SMT-102', actor: 'SMT-102', opId: 'op-wrong', now: t0 });
-  assert.equal(wrongOrder.ok, false);
-  assert.equal(wrongOrder.code, 'NOT_FIRST_IN_QUEUE');
+  const db = createInitialDatabase(t0, { seedQueue: true });
 
   // First SMT starts with opId
   const s1 = startBuddySession(db, { employeeId: 'SMT-101', actor: 'SMT-101', opId: 'op-same', now: t0 });
@@ -93,6 +158,8 @@ test('Scenario 4 & 6 & 7: Concurrent/duplicate requests, queue tail re-entry, an
     sessionId: s1.data!.sessionId,
     outcome: 'SUCCESS',
     transactionValue: 8750000,
+    fproCount: 1,
+    comserValue: 350000,
     actor: 'SMT-101',
     opId: 'tx-1',
     now: t1,
@@ -117,11 +184,13 @@ test('Scenario 4 & 6 & 7: Concurrent/duplicate requests, queue tail re-entry, an
 
 test('Scenario 8: 22:10 WIB reached with zero active sessions -> immediate CLOSED & single final daily report', () => {
   const t0 = wibDate('2026-12-17', '14:00:00');
-  const db0 = createInitialDatabase(t0);
+  const db0 = createInitialDatabase(t0, { seedQueue: true });
   const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: t0 });
   const c1 = completeBuddySession(s1.db, {
     sessionId: s1.data!.sessionId,
     outcome: 'NO_TRANSACTION',
+    pendingValue: 3000000,
+    pendingReason: 'Menunggu approval pasangan',
     actor: 'SMT-101',
     now: wibDate('2026-12-17', '14:20:00'),
   });
@@ -133,6 +202,7 @@ test('Scenario 8: 22:10 WIB reached with zero active sessions -> immediate CLOSE
   assert.equal(res1.db.settings.reportStatus, 'FINALIZED');
   assert.equal(res1.db.dailyReports.length, 1);
   assert.equal(res1.db.dailyReports[0].noTransactions, 1);
+  assert.equal(res1.db.dailyReports[0].totalPendingValue, 3000000);
   assert.equal(getWaitingQueue(res1.db).length, 0);
 
   // Scenario 11: Running closing again never duplicates daily report
@@ -142,7 +212,7 @@ test('Scenario 8: 22:10 WIB reached with zero active sessions -> immediate CLOSE
 
 test('Scenario 9 & 10: 22:10 WIB with active sessions -> CLOSING, existing finish -> CLOSED', () => {
   const t0 = wibDate('2026-12-17', '21:55:00');
-  const db0 = createInitialDatabase(t0);
+  const db0 = createInitialDatabase(t0, { seedQueue: true });
   const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: t0 });
   const s2 = startBuddySession(s1.db, { employeeId: 'SMT-102', actor: 'SMT-102', now: t0 });
 
@@ -167,6 +237,8 @@ test('Scenario 9 & 10: 22:10 WIB with active sessions -> CLOSING, existing finis
     sessionId: s1.data!.sessionId,
     outcome: 'SUCCESS',
     transactionValue: 15000000,
+    fproCount: 3,
+    comserValue: 900000,
     actor: 'SMT-101',
     now: wibDate('2026-12-17', '22:14:00'),
   });
@@ -185,11 +257,13 @@ test('Scenario 9 & 10: 22:10 WIB with active sessions -> CLOSING, existing finis
   assert.equal(c2.db.settings.reportStatus, 'FINALIZED');
   assert.equal(c2.db.dailyReports.length, 1);
   assert.equal(c2.db.dailyReports[0].totalSales, 15000000);
+  assert.equal(c2.db.dailyReports[0].totalFpro, 3);
+  assert.equal(c2.db.dailyReports[0].totalComser, 900000);
 });
 
-test('Scenario 12: Next operational day starts fresh queue, resets rotation to L1-A, preserves history', () => {
+test('Scenario 12: Next operational day clears queue (GPS login required), resets rotation to L1-A, preserves history', () => {
   const day1 = wibDate('2026-12-17', '21:00:00');
-  const db0 = createInitialDatabase(day1);
+  const db0 = createInitialDatabase(day1, { seedQueue: true });
   const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: day1 });
   const c1 = completeBuddySession(s1.db, {
     sessionId: s1.data!.sessionId,
@@ -209,8 +283,7 @@ test('Scenario 12: Next operational day starts fresh queue, resets rotation to L
   assert.equal(rolled.db.transactions.length, 1);
   assert.equal(rolled.db.dailyReports.length, 1);
   assert.equal(rolled.db.dailyReports[0].date, '2026-12-17');
-  // Fresh queue starts at #1
+  // Every new day starts with an empty queue based strictly on who logged in via GPS
   const waitingDay2 = getWaitingQueue(rolled.db);
-  assert.equal(waitingDay2[0].queueNumber, 1);
-  assert.equal(waitingDay2[0].date, '2026-12-18');
+  assert.equal(waitingDay2.length, 0);
 });

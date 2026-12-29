@@ -5,6 +5,7 @@ import type {
   BuddySessionRecord,
   DailyQueueEntry,
   DailyReportRecord,
+  ReminderAccountConfig,
   SmtMasterRecord,
   StandbySlotCode,
   StandbySlotConfig,
@@ -43,6 +44,11 @@ export const DEFAULT_STANDBY_SLOTS: StandbySlotConfig[] = [
     active: true,
   },
 ];
+
+export const DEFAULT_REMINDER_ACCOUNT: ReminderAccountConfig = {
+  storeName: 'INFORMA CILEGON',
+  whatsappNumber: '62817110174',
+};
 
 export const DEFAULT_SMT_MASTER: SmtMasterRecord[] = [
   {
@@ -121,20 +127,26 @@ export function cloneDb(db: BuddyQueueDatabase): BuddyQueueDatabase {
   return JSON.parse(JSON.stringify(db)) as BuddyQueueDatabase;
 }
 
-export function createInitialDatabase(now: Date = new Date()): BuddyQueueDatabase {
+export function createInitialDatabase(
+  now: Date = new Date(),
+  options?: { seedQueue?: boolean },
+): BuddyQueueDatabase {
   const wib = getWibParts(now);
+  const seedQueue = Boolean(options?.seedQueue);
   const activeSmts = DEFAULT_SMT_MASTER.filter((s) => s.activeStatus === 'ACTIVE');
 
-  const dailyQueue: DailyQueueEntry[] = activeSmts.map((smt, idx) => ({
-    queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, '0')}`,
-    date: wib.date,
-    employeeId: smt.employeeId,
-    smtName: smt.smtName,
-    queueNumber: idx + 1,
-    queueStatus: 'WAITING',
-    createdAt: wib.isoWib,
-    updatedAt: wib.isoWib,
-  }));
+  const dailyQueue: DailyQueueEntry[] = seedQueue
+    ? activeSmts.map((smt, idx) => ({
+        queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, '0')}`,
+        date: wib.date,
+        employeeId: smt.employeeId,
+        smtName: smt.smtName,
+        queueNumber: idx + 1,
+        queueStatus: 'WAITING',
+        createdAt: wib.isoWib,
+        updatedAt: wib.isoWib,
+      }))
+    : [];
 
   const firstSmt = dailyQueue[0];
   const initialAnnouncement: AnnouncementEvent[] = firstSmt
@@ -168,6 +180,9 @@ export function createInitialDatabase(now: Date = new Date()): BuddyQueueDatabas
       slots: cloneDbSlots(DEFAULT_STANDBY_SLOTS),
     },
     smtMaster: JSON.parse(JSON.stringify(DEFAULT_SMT_MASTER)) as SmtMasterRecord[],
+    reminderAccount: { ...DEFAULT_REMINDER_ACCOUNT },
+    reminderLogs: [],
+    smtSalesMtd: [],
     dailyQueue,
     buddySessions: [],
     transactions: [],
@@ -310,6 +325,9 @@ export function buildDailyReportForDate(
   const noTxSessions = completedSessions.filter((s) => s.transactionStatus === 'NO_TRANSACTION');
   const dayTxs = db.transactions.filter((t) => t.date === date);
   const totalSales = dayTxs.reduce((sum, t) => sum + t.transactionValue, 0);
+  const totalFpro = successSessions.reduce((sum, s) => sum + (s.fproCount ?? 0), 0);
+  const totalComser = successSessions.reduce((sum, s) => sum + (s.comserValue ?? 0), 0);
+  const totalPendingValue = noTxSessions.reduce((sum, s) => sum + (s.pendingValue ?? 0), 0);
   const avgDuration =
     completedSessions.length > 0
       ? Math.round(
@@ -329,6 +347,9 @@ export function buildDailyReportForDate(
     noTransactions: noTxSessions.length,
     unfinishedSessions: unfinishedSessions.length,
     totalSales,
+    totalFpro,
+    totalComser,
+    totalPendingValue,
     averageDurationSeconds: avgDuration,
     closingTime: closingTimestamp,
     reportStatus: finalStatus,
@@ -409,35 +430,20 @@ export function evaluateClosingAndRollover(
       }
     }
 
-    // Start new daily queue with active SMTs, reset sequence and L1-A rotation
-    const activeSmts = db.smtMaster.filter((s) => s.activeStatus === 'ACTIVE');
-    const newEntries: DailyQueueEntry[] = activeSmts.map((smt, idx) => ({
-      queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, '0')}`,
-      date: wib.date,
-      employeeId: smt.employeeId,
-      smtName: smt.smtName,
-      queueNumber: idx + 1,
-      queueStatus: 'WAITING',
-      createdAt: wib.isoWib,
-      updatedAt: wib.isoWib,
-    }));
-    db.dailyQueue.push(...newEntries);
-    db.nextQueueSequence = newEntries.length + 1;
+    // Every new day starts with an empty queue — populated strictly as SMTs log in with GPS & OTP
+    db.nextQueueSequence = 1;
     db.settings.operationalDate = wib.date;
     db.settings.nextDispatchIndex = 0; // Reset rotation to L1-A
     db.settings.systemStatus = 'OPEN';
     db.settings.reportStatus = 'IN_PROGRESS';
     db.settings.lastClosingTimestamp = null;
 
-    if (newEntries[0]) {
-      createPromotionAnnouncement(db, newEntries[0], now);
-    }
     appendAudit(
       db,
       actor,
       'DAILY_ROLLOVER_NEW_DAY',
       prevDate,
-      `${wib.date} (Rotation reset to L1-A, ${newEntries.length} SMT queued)`,
+      `${wib.date} (Rotation reset to L1-A, queue starts empty awaiting GPS+OTP login)`,
       now,
     );
     db.stateVersion += 1;
@@ -516,9 +522,13 @@ export function startBuddySession(
     employeeId: string;
     actor: string;
     opId?: string;
+    allowAdminOverride?: boolean;
     now?: Date;
   },
-): MutationResult<BuddySessionRecord> {
+): MutationResult<BuddySessionRecord> & {
+  nextWaitingSmt?: DailyQueueEntry;
+  nextTargetSlot?: StandbySlotConfig;
+} {
   const now = params.now ?? new Date();
   const { db } = evaluateClosingAndRollover(inputDb, now, params.actor);
   const wib = getWibParts(now);
@@ -552,7 +562,7 @@ export function startBuddySession(
     };
   }
 
-  // Enforce global FIFO order: only the #1 WAITING SMT may start
+  // Enforce global FIFO order for SMT users; Admin override may start any WAITING SMT
   const waiting = getWaitingQueue(db);
   const firstEligible = waiting[0];
   if (!firstEligible) {
@@ -564,13 +574,28 @@ export function startBuddySession(
     };
   }
 
+  let targetEntry = firstEligible;
+  let isOverride = false;
   if (firstEligible.employeeId !== params.employeeId) {
-    return {
-      ok: false,
-      db,
-      code: 'NOT_FIRST_IN_QUEUE',
-      error: `Sesuai aturan FIFO, giliran pertama saat ini adalah ${firstEligible.smtName} (#${firstEligible.queueNumber}).`,
-    };
+    if (!params.allowAdminOverride) {
+      return {
+        ok: false,
+        db,
+        code: 'NOT_FIRST_IN_QUEUE',
+        error: `Sesuai aturan FIFO, giliran pertama saat ini adalah ${firstEligible.smtName} (#${firstEligible.queueNumber}).`,
+      };
+    }
+    const found = waiting.find((w) => w.employeeId === params.employeeId);
+    if (!found) {
+      return {
+        ok: false,
+        db,
+        code: 'NOT_IN_QUEUE',
+        error: 'SMT tidak ditemukan dalam daftar antrian WAITING hari ini.',
+      };
+    }
+    targetEntry = found;
+    isOverride = true;
   }
 
   // Select next standby slot in fixed rotation: L1-A -> L1-B -> L2-A -> L1-A
@@ -585,14 +610,14 @@ export function startBuddySession(
   }
 
   const prevDispatchIdx = db.settings.nextDispatchIndex;
-  firstEligible.queueStatus = 'BUDDY';
-  firstEligible.updatedAt = wib.isoWib;
+  targetEntry.queueStatus = 'BUDDY';
+  targetEntry.updatedAt = wib.isoWib;
 
   const session: BuddySessionRecord = {
     sessionId: makeId('SES', db.buddySessions.length + 1, now),
     date: db.settings.operationalDate,
-    employeeId: firstEligible.employeeId,
-    smtName: firstEligible.smtName,
+    employeeId: targetEntry.employeeId,
+    smtName: targetEntry.smtName,
     entrance: assignment.slot.entranceName,
     standbySlot: assignment.slot.slotCode,
     startTime: wib.isoWib,
@@ -601,27 +626,36 @@ export function startBuddySession(
     sessionStatus: 'ACTIVE',
     transactionStatus: 'PENDING',
     transactionValue: 0,
+    fproCount: 0,
+    comserValue: 0,
+    pendingValue: 0,
   };
 
   db.buddySessions.unshift(session);
   db.settings.nextDispatchIndex = assignment.nextIndex;
 
-  // Promote next waiting SMT & create unique announcement event
+  // Promote next waiting SMT & compute target slot for automatic WhatsApp reminder
   const updatedWaiting = getWaitingQueue(db);
-  createPromotionAnnouncement(db, updatedWaiting[0], now);
+  const nextWaitingSmt = updatedWaiting[0];
+  const nextSlotPreview = selectNextAvailableSlot(db);
+  const nextTargetSlot =
+    nextSlotPreview?.slot ??
+    db.settings.slots[db.settings.nextDispatchIndex % 3] ??
+    DEFAULT_STANDBY_SLOTS[0];
+  createPromotionAnnouncement(db, nextWaitingSmt, now);
 
   recordOpId(db, params.opId);
   appendAudit(
     db,
     params.actor,
-    'START_BUDDY_SESSION',
-    `Queue#${firstEligible.queueNumber}, nextIdx=${prevDispatchIdx}`,
-    `Slot=${assignment.slot.slotCode}, Session=${session.sessionId}, nextIdx=${assignment.nextIndex}`,
+    isOverride ? 'ADMIN_OVERRIDE_START_BUDDY' : 'START_BUDDY_SESSION',
+    `Queue#${targetEntry.queueNumber}, nextIdx=${prevDispatchIdx}`,
+    `Slot=${assignment.slot.slotCode}, Session=${session.sessionId}, nextIdx=${assignment.nextIndex}${isOverride ? ' (ADMIN_OVERRIDE)' : ''}`,
     now,
   );
   db.stateVersion += 1;
 
-  return { ok: true, db, data: session };
+  return { ok: true, db, data: session, nextWaitingSmt, nextTargetSlot };
 }
 
 /**
@@ -634,6 +668,10 @@ export function completeBuddySession(
     sessionId: string;
     outcome: 'SUCCESS' | 'NO_TRANSACTION';
     transactionValue?: number;
+    fproCount?: number;
+    comserValue?: number;
+    pendingValue?: number;
+    pendingReason?: string;
     actor: string;
     opId?: string;
     now?: Date;
@@ -673,12 +711,26 @@ export function completeBuddySession(
   }
 
   const txVal = Number(params.transactionValue ?? 0);
+  const fproCount = Math.max(0, Math.round(Number(params.fproCount ?? 0) || 0));
+  const comserValue = Math.max(0, Math.round(Number(params.comserValue ?? 0) || 0));
+  const pendingValue = Math.max(0, Math.round(Number(params.pendingValue ?? 0) || 0));
+  const pendingReason = String(params.pendingReason ?? '').trim();
+
   if (params.outcome === 'SUCCESS' && (!Number.isFinite(txVal) || txVal <= 0)) {
     return {
       ok: false,
       db,
       code: 'INVALID_TRANSACTION_AMOUNT',
-      error: 'Nominal transaksi harus lebih besar dari Rp 0 untuk Transaksi Berhasil.',
+      error: 'Value transaksi harus lebih besar dari Rp 0 untuk Transaksi Berhasil.',
+    };
+  }
+
+  if (params.outcome === 'NO_TRANSACTION' && !pendingReason) {
+    return {
+      ok: false,
+      db,
+      code: 'MISSING_PENDING_REASON',
+      error: 'Reason / alasan wajib diisi untuk status Pending / Tidak Transaksi.',
     };
   }
 
@@ -692,7 +744,20 @@ export function completeBuddySession(
   session.durationSeconds = durationSeconds;
   session.sessionStatus = 'COMPLETED';
   session.transactionStatus = params.outcome;
-  session.transactionValue = params.outcome === 'SUCCESS' ? Math.round(txVal) : 0;
+  if (params.outcome === 'SUCCESS') {
+    session.transactionValue = Math.round(txVal);
+    session.fproCount = fproCount;
+    session.comserValue = comserValue;
+    session.pendingValue = 0;
+    session.pendingReason = undefined;
+  } else {
+    session.transactionValue = 0;
+    session.fproCount = 0;
+    session.comserValue = 0;
+    session.pendingValue = pendingValue;
+    session.pendingReason = pendingReason;
+    session.notes = pendingReason;
+  }
 
   let createdTx: TransactionRecord | undefined;
   if (params.outcome === 'SUCCESS') {
@@ -706,6 +771,8 @@ export function completeBuddySession(
         employeeId: session.employeeId,
         smtName: session.smtName,
         transactionValue: session.transactionValue,
+        fproCount: session.fproCount,
+        comserValue: session.comserValue,
         transactionTime: wib.isoWib,
         entrance: session.entrance,
         standbySlot: session.standbySlot,
@@ -754,7 +821,9 @@ export function completeBuddySession(
     params.actor,
     params.outcome === 'SUCCESS' ? 'COMPLETE_BUDDY_SALE' : 'COMPLETE_BUDDY_NO_SALE',
     `Session=${session.sessionId} ACTIVE`,
-    `Status=COMPLETED, Outcome=${params.outcome}, Value=${session.transactionValue}, Duration=${durationSeconds}s`,
+    params.outcome === 'SUCCESS'
+      ? `Status=COMPLETED, Outcome=SUCCESS, Value=${session.transactionValue}, Fpro=${fproCount}, Comser=${comserValue}, Duration=${durationSeconds}s`
+      : `Status=COMPLETED, Outcome=NO_TRANSACTION, PendingValue=${pendingValue}, Reason=${pendingReason}, Duration=${durationSeconds}s`,
     now,
   );
 

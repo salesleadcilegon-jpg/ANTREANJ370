@@ -19,24 +19,65 @@ var TIMEZONE = 'Asia/Jakarta';
 var ROTATION_ORDER = ['L1-A', 'L1-B', 'L2-A'];
 
 var SHEETS_SCHEMA = {
-  SMT_MASTER: ['Employee_ID', 'SMT_Name', 'Photo_URL', 'Active_Status', 'Role', 'Specialty'],
+  SMT_MASTER: ['Employee_ID', 'SMT_Name', 'Photo_URL', 'Active_Status', 'Role', 'Specialty', 'WhatsApp_Number'],
   DAILY_QUEUE: ['Date', 'Queue_ID', 'Employee_ID', 'SMT_Name', 'Queue_Number', 'Queue_Status', 'Created_At', 'Updated_At'],
-  BUDDY_SESSIONS: ['Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Entrance', 'Standby_Slot', 'Start_Time', 'End_Time', 'Duration_Seconds', 'Session_Status', 'Transaction_Status'],
-  TRANSACTIONS: ['Transaction_ID', 'Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Transaction_Value', 'Transaction_Time', 'Entrance'],
-  DAILY_REPORT: ['Date', 'Total_SMT', 'Total_Buddy', 'Successful_Transactions', 'No_Transactions', 'Unfinished_Sessions', 'Total_Sales', 'Average_Duration_Seconds', 'Closing_Time', 'Report_Status'],
+  BUDDY_SESSIONS: [
+    'Session_ID',
+    'Date',
+    'Employee_ID',
+    'SMT_Name',
+    'Entrance',
+    'Standby_Slot',
+    'Start_Time',
+    'End_Time',
+    'Duration_Seconds',
+    'Session_Status',
+    'Transaction_Status',
+    'Fpro_Count',
+    'Comser_Value',
+    'Pending_Value',
+    'Pending_Reason',
+  ],
+  TRANSACTIONS: [
+    'Transaction_ID',
+    'Session_ID',
+    'Date',
+    'Employee_ID',
+    'SMT_Name',
+    'Transaction_Value',
+    'Transaction_Time',
+    'Entrance',
+    'Fpro_Count',
+    'Comser_Value',
+  ],
+  DAILY_REPORT: [
+    'Date',
+    'Total_SMT',
+    'Total_Buddy',
+    'Successful_Transactions',
+    'No_Transactions',
+    'Unfinished_Sessions',
+    'Total_Sales',
+    'Average_Duration_Seconds',
+    'Closing_Time',
+    'Report_Status',
+    'Total_Fpro',
+    'Total_Comser',
+    'Total_Pending_Value',
+  ],
   SYSTEM_SETTINGS: ['Setting_Key', 'Setting_Value'],
   AUDIT_LOG: ['Timestamp', 'User', 'Action', 'Previous_Value', 'New_Value'],
 };
 
 var DEFAULT_SMT_ROWS = [
-  ['SMT-101', 'Rizky Pratama', '', 'ACTIVE', 'LEAD_SMT', 'Living & Sofa Specialist'],
-  ['SMT-102', 'Nadia Kusuma', '', 'ACTIVE', 'SENIOR_SMT', 'Dining & Kitchen Design'],
-  ['SMT-103', 'Fajar Ramadhan', '', 'ACTIVE', 'SMT', 'Mattress & Bedroom'],
-  ['SMT-104', 'Siti Rahmawati', '', 'ACTIVE', 'SMT', 'Ashley & Nordia Collection'],
-  ['SMT-105', 'Bagas Saputra', '', 'ACTIVE', 'SMT', 'Home Office & Shelving'],
-  ['SMT-106', 'Dewi Lestari', '', 'ACTIVE', 'SENIOR_SMT', 'Lighting & Decor Styling'],
-  ['SMT-107', 'Andika Wijaya', '', 'ACTIVE', 'SMT', 'Commercial & Custom Sets'],
-  ['SMT-108', 'Putri Maharani', '', 'ACTIVE', 'SMT', 'Living & Recliner Sets'],
+  ['SMT-101', 'Rizky Pratama', '', 'ACTIVE', 'LEAD_SMT', 'Living & Sofa Specialist', ''],
+  ['SMT-102', 'Nadia Kusuma', '', 'ACTIVE', 'SENIOR_SMT', 'Dining & Kitchen Design', ''],
+  ['SMT-103', 'Fajar Ramadhan', '', 'ACTIVE', 'SMT', 'Mattress & Bedroom', ''],
+  ['SMT-104', 'Siti Rahmawati', '', 'ACTIVE', 'SMT', 'Ashley & Nordia Collection', ''],
+  ['SMT-105', 'Bagas Saputra', '', 'ACTIVE', 'SMT', 'Home Office & Shelving', ''],
+  ['SMT-106', 'Dewi Lestari', '', 'ACTIVE', 'SENIOR_SMT', 'Lighting & Decor Styling', ''],
+  ['SMT-107', 'Andika Wijaya', '', 'ACTIVE', 'SMT', 'Commercial & Custom Sets', ''],
+  ['SMT-108', 'Putri Maharani', '', 'ACTIVE', 'SMT', 'Living & Recliner Sets', ''],
 ];
 
 function onOpen() {
@@ -85,14 +126,7 @@ function setupSpreadsheet() {
     settingsSheet.getRange(2, 1, defaultSettings.length, 2).setValues(defaultSettings);
   }
 
-  var queueSheet = ss.getSheetByName('DAILY_QUEUE');
-  if (queueSheet.getLastRow() <= 1) {
-    var queueRows = DEFAULT_SMT_ROWS.map(function (r, idx) {
-      var qid = 'Q-' + wib.date + '-' + ('000' + (idx + 1)).slice(-3);
-      return [wib.date, qid, r[0], r[1], idx + 1, 'WAITING', wib.isoWib, wib.isoWib];
-    });
-    queueSheet.getRange(2, 1, queueRows.length, queueRows[0].length).setValues(queueRows);
-  }
+  // DAILY_QUEUE dibiarkan kosong saat setup awal agar terisi otomatis saat SMT login + absen GPS.
 
   // Hapus sheet bawaan "Sheet1" / "Lembar1" jika tidak dibutuhkan dan sheet target sudah ada
   ['Sheet1', 'Lembar1'].forEach(function (defaultName) {
@@ -211,7 +245,7 @@ function doPost(e) {
     if (payload.action === 'READ_SMT_MASTER') {
       var smtSheet = ss.getSheetByName('SMT_MASTER');
       var lastRow = smtSheet.getLastRow();
-      var values = lastRow > 0 ? smtSheet.getRange(1, 1, lastRow, 6).getValues() : [];
+      var values = lastRow > 0 ? smtSheet.getRange(1, 1, lastRow, 7).getValues() : [];
       var rows = values.map(function (r) {
         return [
           String(r[0] || '').trim(),
@@ -220,6 +254,7 @@ function doPost(e) {
           String(r[3] || '').trim(),
           String(r[4] || '').trim(),
           String(r[5] || '').trim(),
+          String(r[6] || '').trim(),
         ];
       });
       return jsonResponse_({ ok: true, rows: rows, spreadsheetUrl: ss.getUrl(), syncedAt: getWibNow_().isoWib });
@@ -243,7 +278,48 @@ function doPost(e) {
           });
         });
       });
+      // Read-only reference tabs: REMINDER_AKUN (A-B) & SMT_SALES (A-T)
+      ['REMINDER_AKUN', 'SMT_SALES'].forEach(function (refName) {
+        var refSh = ss.getSheetByName(refName);
+        if (!refSh || refSh.getLastRow() === 0) {
+          allData[refName] = [];
+          return;
+        }
+        var refCols = refName === 'SMT_SALES' ? 20 : 2;
+        var refVals = refSh.getRange(1, 1, refSh.getLastRow(), Math.max(refCols, refSh.getLastColumn())).getValues();
+        allData[refName] = refVals.map(function (row) {
+          return row.slice(0, refCols).map(function (cell) {
+            return cell instanceof Date
+              ? Utilities.formatDate(cell, TIMEZONE, 'dd-MM-yyyy')
+              : String(cell === null || cell === undefined ? '' : cell).trim();
+          });
+        });
+      });
       return jsonResponse_({ ok: true, data: allData, spreadsheetUrl: ss.getUrl(), syncedAt: getWibNow_().isoWib });
+    }
+
+    if (payload.action === 'SEND_WA') {
+      var waEndpoint = PropertiesService.getScriptProperties().getProperty('WA_GATEWAY_URL') || '';
+      var fonnteToken = PropertiesService.getScriptProperties().getProperty('FONNTE_TOKEN') || '';
+      if (fonnteToken) {
+        var fRes = UrlFetchApp.fetch('https://api.fonnte.com/send', {
+          method: 'post',
+          headers: { Authorization: fonnteToken },
+          payload: { target: String(payload.to || ''), message: String(payload.message || ''), countryCode: '62' },
+          muteHttpExceptions: true,
+        });
+        return jsonResponse_({ ok: fRes.getResponseCode() >= 200 && fRes.getResponseCode() < 300, response: fRes.getContentText() });
+      }
+      if (waEndpoint) {
+        var wRes = UrlFetchApp.fetch(waEndpoint, {
+          method: 'post',
+          contentType: 'application/json',
+          payload: JSON.stringify({ from: payload.from || '', to: payload.to || '', message: payload.message || '', type: payload.type || 'NEXT_QUEUE' }),
+          muteHttpExceptions: true,
+        });
+        return jsonResponse_({ ok: wRes.getResponseCode() >= 200 && wRes.getResponseCode() < 300, response: wRes.getContentText() });
+      }
+      return jsonResponse_({ ok: false, error: 'FONNTE_TOKEN / WA_GATEWAY_URL belum disetel di Script Properties.' });
     }
 
     if (payload.action === 'SYNC_SNAPSHOT') {
@@ -287,7 +363,7 @@ function syncSnapshotToSheets_(ss, db) {
     ss.getSheetByName('SMT_MASTER'),
     SHEETS_SCHEMA.SMT_MASTER,
     (db.smtMaster || []).map(function (s) {
-      return [s.employeeId, s.smtName, s.photoUrl || '', s.activeStatus, s.role, s.specialty || ''];
+      return [s.employeeId, s.smtName, s.photoUrl || '', s.activeStatus, s.role, s.specialty || '', s.whatsappNumber || ''];
     })
   );
 
@@ -315,6 +391,10 @@ function syncSnapshotToSheets_(ss, db) {
         b.durationSeconds,
         b.sessionStatus,
         b.transactionStatus,
+        b.fproCount || 0,
+        b.comserValue || 0,
+        b.pendingValue || 0,
+        b.pendingReason || '',
       ];
     })
   );
@@ -332,6 +412,8 @@ function syncSnapshotToSheets_(ss, db) {
         t.transactionValue,
         t.transactionTime,
         t.entrance,
+        t.fproCount || 0,
+        t.comserValue || 0,
       ];
     })
   );
@@ -351,6 +433,9 @@ function syncSnapshotToSheets_(ss, db) {
         r.averageDurationSeconds,
         r.closingTime,
         r.reportStatus || 'FINALIZED',
+        r.totalFpro || 0,
+        r.totalComser || 0,
+        r.totalPendingValue || 0,
       ];
     })
   );

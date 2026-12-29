@@ -42,11 +42,37 @@ export interface AuthStatusResponse {
   adminClaimed: boolean;
   hasEnvAdmin: boolean;
   claimedSmtIds: string[];
+  waGatewayConfigured?: boolean;
+  reminderAccount?: { storeName: string; whatsappNumber: string };
   user: AuthSessionUser;
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   return apiFetch<AuthStatusResponse>('/api/auth/status');
+}
+
+export interface RequestOtpResponse {
+  ok: boolean;
+  maskedPhone: string;
+  deliveryStatus: 'SENT' | 'PENDING_MANUAL' | 'FAILED' | 'SKIPPED_NO_PHONE';
+  deliveryMode: 'AUTO_GATEWAY' | 'MANUAL_WA_LINK';
+  provider: string;
+  waLink: string;
+  expiresInSeconds: number;
+  message: string;
+  previewOtp?: string;
+}
+
+export async function apiRequestSmtOtp(params: {
+  employeeId: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+}): Promise<RequestOtpResponse> {
+  return apiFetch<RequestOtpResponse>('/api/auth/request-otp', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
 }
 
 export async function claimAdminPasscode(passcode: string): Promise<{
@@ -68,6 +94,7 @@ export async function claimAdminPasscode(passcode: string): Promise<{
 export async function loginWithRole(params: {
   role: 'ADMIN' | 'SMT' | 'DISPLAY';
   passcode?: string;
+  otpCode?: string;
   employeeId?: string;
   latitude?: number;
   longitude?: number;
@@ -125,6 +152,8 @@ export async function apiSyncAllFromSheet(
   spreadsheetId: string;
   sessions: number;
   transactions: number;
+  smtSalesCount?: number;
+  reminderAccount?: { storeName: string; whatsappNumber: string };
   snapshot: PublicQueueSnapshot;
 }> {
   return apiFetch('/api/admin/sync-all-from-sheet', {
@@ -142,10 +171,14 @@ export async function fetchSnapshot(): Promise<PublicQueueSnapshot> {
   return res.snapshot;
 }
 
-export async function apiStartBuddy(employeeId: string, opId?: string): Promise<PublicQueueSnapshot> {
+export async function apiStartBuddy(
+  employeeId: string,
+  opId?: string,
+  adminOverride?: boolean,
+): Promise<PublicQueueSnapshot> {
   const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/buddy/start', {
     method: 'POST',
-    body: JSON.stringify({ employeeId, opId: opId ?? createOpId('START') }),
+    body: JSON.stringify({ employeeId, opId: opId ?? createOpId('START'), adminOverride }),
   });
   return res.snapshot;
 }
@@ -154,6 +187,10 @@ export async function apiCompleteBuddy(params: {
   sessionId: string;
   outcome: 'SUCCESS' | 'NO_TRANSACTION';
   transactionValue?: number;
+  fproCount?: number;
+  comserValue?: number;
+  pendingValue?: number;
+  pendingReason?: string;
   opId?: string;
 }): Promise<PublicQueueSnapshot> {
   const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>('/api/buddy/complete', {
@@ -164,6 +201,15 @@ export async function apiCompleteBuddy(params: {
     }),
   });
   return res.snapshot;
+}
+
+export async function apiResendNextReminder(): Promise<{
+  ok: boolean;
+  snapshot: PublicQueueSnapshot;
+}> {
+  return apiFetch('/api/admin/reminder/resend', {
+    method: 'POST',
+  });
 }
 
 export async function apiTogglePause(employeeId: string, action: 'PAUSE' | 'RESUME'): Promise<PublicQueueSnapshot> {

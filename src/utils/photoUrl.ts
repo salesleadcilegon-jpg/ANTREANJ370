@@ -2,7 +2,10 @@
  * Normalizes profile photo URLs from Google Sheets (including Google Drive share links).
  */
 export function normalizePhotoUrl(rawUrl: string | undefined | null): string {
-  const url = (rawUrl ?? '').trim();
+  const url = (rawUrl ?? '').trim().replace(
+    /lh3\.googleusercontent\.comd\//i,
+    'lh3.googleusercontent.com/d/',
+  );
   if (!url) return '';
 
   // Match https://drive.google.com/file/d/<FILE_ID>/...

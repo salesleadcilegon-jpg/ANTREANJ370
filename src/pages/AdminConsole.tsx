@@ -14,9 +14,12 @@ import {
   Lock,
   LogOut,
   MapPin,
+  MessageCircle,
+  Play,
   Plus,
   RefreshCw,
   Save,
+  Send,
   ShieldAlert,
   ShieldCheck,
   UploadCloud,
@@ -39,6 +42,8 @@ import {
   apiNewOperationalDay,
   apiPushSnapshotToSheet,
   apiRegisterSmtToQueue,
+  apiResendNextReminder,
+  apiStartBuddy,
   apiSyncAllFromSheet,
   apiSyncSmtFromSheet,
   apiTestGasSync,
@@ -57,6 +62,7 @@ import {
   DEFAULT_STORE_LONGITUDE,
 } from '../utils/geofence';
 import { extractSpreadsheetId } from '../utils/photoUrl';
+import { maskWhatsappNumber } from '../utils/whatsapp';
 import { formatIdr } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
 
@@ -124,6 +130,7 @@ export function AdminConsole({
   const [newSmtName, setNewSmtName] = useState('');
   const [newSmtPhotoUrl, setNewSmtPhotoUrl] = useState('');
   const [newSmtSpecialty, setNewSmtSpecialty] = useState('');
+  const [newSmtWhatsapp, setNewSmtWhatsapp] = useState('');
   const [newSmtRole, setNewSmtRole] = useState<SmtMasterRecord['role']>('SMT');
   const [newSmtPin, setNewSmtPin] = useState('');
   const [corrTxId, setCorrTxId] = useState('');
@@ -322,6 +329,7 @@ export function AdminConsole({
           activeStatus: 'ACTIVE',
           role: newSmtRole,
           specialty: newSmtSpecialty.trim() || existing?.specialty || 'Sales Marketing Team',
+          whatsappNumber: newSmtWhatsapp.trim() || existing?.whatsappNumber || '',
         },
         newSmtPin.trim() || undefined,
       );
@@ -330,10 +338,40 @@ export function AdminConsole({
       setNewSmtName('');
       setNewSmtPhotoUrl('');
       setNewSmtSpecialty('');
+      setNewSmtWhatsapp('');
       setNewSmtPin('');
-      onNotify('success', 'Data SMT_MASTER berhasil disimpan.');
+      onNotify('success', 'Data SMT_MASTER (kolom A–G) berhasil disimpan.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menyimpan SMT.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleAdminOverrideBuddy = async (employeeId: string, smtName: string) => {
+    setBusy(`OVR-${employeeId}`);
+    try {
+      const next = await apiStartBuddy(employeeId, undefined, true);
+      onSnapshotUpdate(next);
+      onNotify(
+        'success',
+        `Admin memulai sesi Buddy untuk ${smtName}. Reminder WhatsApp otomatis diproses untuk urutan berikutnya.`,
+      );
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal memulai sesi Buddy.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleResendReminder = async () => {
+    setBusy('WA_RESEND');
+    try {
+      const res = await apiResendNextReminder();
+      onSnapshotUpdate(res.snapshot);
+      onNotify('success', 'Reminder WhatsApp antrian #1 berhasil diproses.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengirim ulang reminder WA.');
     } finally {
       setBusy(null);
     }
@@ -628,60 +666,76 @@ export function AdminConsole({
             Pengaturan Urutan Antrian FIFO ({snapshot.waitingQueue.length})
           </h2>
           <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-            {snapshot.waitingQueue.map((q, idx) => (
-              <div
-                key={q.queueId}
-                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/85 border border-[#233A2B]/14"
-              >
-                <div className="text-sm font-medium text-[#233A2B] truncate">
-                  <span className="font-mono-tabular text-[#FF3B1A] font-bold mr-2">
-                    #{idx + 1}
-                  </span>
-                  {q.smtName}{' '}
-                  <span className="text-xs font-mono-tabular text-[#233A2B]/55">
-                    ({q.employeeId})
-                  </span>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    disabled={idx === 0}
-                    onClick={async () => {
-                      const next = await apiMoveQueue(q.employeeId, 'UP');
-                      onSnapshotUpdate(next);
-                    }}
-                    className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] disabled:opacity-30 cursor-pointer"
-                    aria-label={`Naikkan ${q.smtName}`}
-                  >
-                    <ArrowUp className="w-3.5 h-3.5 text-[#233A2B]" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === snapshot.waitingQueue.length - 1}
-                    onClick={async () => {
-                      const next = await apiMoveQueue(q.employeeId, 'DOWN');
-                      onSnapshotUpdate(next);
-                    }}
-                    className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] disabled:opacity-30 cursor-pointer"
-                    aria-label={`Turunkan ${q.smtName}`}
-                  >
-                    <ArrowDown className="w-3.5 h-3.5 text-[#233A2B]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const next = await apiMoveQueue(q.employeeId, 'TAIL');
-                      onSnapshotUpdate(next);
-                    }}
-                    className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] cursor-pointer"
-                    aria-label={`Pindahkan ${q.smtName} ke ekor`}
-                    title="Pindah ke ekor antrian"
-                  >
-                    <CornerDownRight className="w-3.5 h-3.5 text-[#FF3B1A]" />
-                  </button>
-                </div>
+            {snapshot.waitingQueue.length === 0 ? (
+              <div className="rounded-xl bg-white/70 border border-dashed border-[#233A2B]/20 px-4 py-6 text-center text-xs text-[#233A2B]/70">
+                Belum ada SMT yang login &amp; absen GPS hari ini.
               </div>
-            ))}
+            ) : (
+              snapshot.waitingQueue.map((q, idx) => (
+                <div
+                  key={q.queueId}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/85 border border-[#233A2B]/14"
+                >
+                  <div className="text-sm font-medium text-[#233A2B] truncate min-w-0">
+                    <span className="font-mono-tabular text-[#FF3B1A] font-bold mr-2">
+                      #{idx + 1}
+                    </span>
+                    {q.smtName}{' '}
+                    <span className="text-xs font-mono-tabular text-[#233A2B]/55">
+                      ({q.employeeId})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy === `OVR-${q.employeeId}`}
+                      onClick={() => void handleAdminOverrideBuddy(q.employeeId, q.smtName)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#1E7E4E] hover:bg-[#196B42] text-white text-[11px] font-bold disabled:opacity-45 cursor-pointer whitespace-nowrap mr-1"
+                      title="Otorisasi Admin: mulai Buddy atas nama SMT ini"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>Mulai Buddy</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={async () => {
+                        const next = await apiMoveQueue(q.employeeId, 'UP');
+                        onSnapshotUpdate(next);
+                      }}
+                      className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] disabled:opacity-30 cursor-pointer"
+                      aria-label={`Naikkan ${q.smtName}`}
+                    >
+                      <ArrowUp className="w-3.5 h-3.5 text-[#233A2B]" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === snapshot.waitingQueue.length - 1}
+                      onClick={async () => {
+                        const next = await apiMoveQueue(q.employeeId, 'DOWN');
+                        onSnapshotUpdate(next);
+                      }}
+                      className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] disabled:opacity-30 cursor-pointer"
+                      aria-label={`Turunkan ${q.smtName}`}
+                    >
+                      <ArrowDown className="w-3.5 h-3.5 text-[#233A2B]" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const next = await apiMoveQueue(q.employeeId, 'TAIL');
+                        onSnapshotUpdate(next);
+                      }}
+                      className="p-1.5 rounded-lg bg-[#EADBBF] hover:bg-[#DFCEA9] cursor-pointer"
+                      aria-label={`Pindahkan ${q.smtName} ke ekor`}
+                      title="Pindah ke ekor antrian"
+                    >
+                      <CornerDownRight className="w-3.5 h-3.5 text-[#FF3B1A]" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
           <div className="pt-3 border-t border-[#233A2B]/14">
@@ -878,22 +932,45 @@ export function AdminConsole({
             </select>
             <input
               type="text"
-              placeholder="URL Foto Profil (opsional)"
-              value={newSmtPhotoUrl}
-              onChange={(e) => setNewSmtPhotoUrl(e.target.value)}
-              className={`${INPUT_CLASS} sm:col-span-2`}
+              placeholder="No. WhatsApp Kolom G (mis. 62812...)"
+              value={newSmtWhatsapp}
+              onChange={(e) => setNewSmtWhatsapp(e.target.value)}
+              className={`${INPUT_CLASS} font-mono-tabular`}
             />
             <input
-              type="password"
-              placeholder="Set / Reset PIN (min 4 digit)"
-              value={newSmtPin}
-              onChange={(e) => setNewSmtPin(e.target.value)}
+              type="text"
+              placeholder="URL Foto Profil Kolom C (opsional)"
+              value={newSmtPhotoUrl}
+              onChange={(e) => setNewSmtPhotoUrl(e.target.value)}
               className={INPUT_CLASS}
             />
-            <Button3D type="submit" variant="emerald" size="sm" loading={busy === 'ADDSMT'}>
-              Simpan SMT
-            </Button3D>
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-[#233A2B]/65">
+                Login SMT menggunakan kode OTP otomatis yang dikirim ke No. WhatsApp Kolom G.
+              </span>
+              <Button3D type="submit" variant="emerald" size="sm" loading={busy === 'ADDSMT'}>
+                Simpan SMT
+              </Button3D>
+            </div>
           </form>
+
+          {/* Quick view of SMT WhatsApp numbers from column G */}
+          <div className="pt-3 border-t border-[#233A2B]/12 max-h-40 overflow-y-auto space-y-1 pr-1">
+            {snapshot.smtMaster.map((s) => (
+              <div
+                key={s.employeeId}
+                className="flex items-center justify-between gap-2 text-[11px] py-1 border-b border-[#233A2B]/8 last:border-0"
+              >
+                <span className="font-semibold text-[#233A2B] truncate">
+                  <span className="font-mono-tabular text-[#FF3B1A] mr-1.5">{s.employeeId}</span>
+                  {s.smtName}
+                </span>
+                <span className="font-mono-tabular text-[#233A2B]/75 shrink-0">
+                  {s.whatsappNumber ? maskWhatsappNumber(s.whatsappNumber) : 'WA kosong'}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Manual Transaction Correction */}
@@ -935,6 +1012,76 @@ export function AdminConsole({
               Simpan Koreksi
             </Button3D>
           </form>
+        </div>
+      </div>
+
+      {/* WhatsApp Reminder Account (REMINDER_AKUN) & Log */}
+      <div className="rounded-2xl glass-panel p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1E7E4E]">
+              <MessageCircle className="w-4 h-4" />
+              Pengingat Antrian WhatsApp · REMINDER_AKUN (A–B)
+            </div>
+            <div className="text-sm font-bold text-[#233A2B]">
+              {snapshot.reminderAccount.storeName} ·{' '}
+              <span className="font-mono-tabular">{snapshot.reminderAccount.whatsappNumber || 'Belum diisi'}</span>
+            </div>
+            <p className="text-[11px] text-[#233A2B]/70">
+              Mode Pengiriman:{' '}
+              <strong>
+                {snapshot.waGatewayConfigured
+                  ? 'Otomatis via Gateway WA Server'
+                  : 'Mode Tautan Manual (set FONNTE_TOKEN / WA_GATEWAY_URL di Vercel untuk kirim otomatis)'}
+              </strong>
+            </p>
+          </div>
+          <Button3D
+            variant="emerald"
+            size="sm"
+            loading={busy === 'WA_RESEND'}
+            disabled={snapshot.waitingQueue.length === 0}
+            onClick={() => void handleResendReminder()}
+            icon={<Send className="w-3.5 h-3.5" />}
+          >
+            Kirim Reminder ke #1
+          </Button3D>
+        </div>
+
+        <div className="max-h-52 overflow-y-auto divide-y divide-[#233A2B]/10 border-t border-[#233A2B]/12">
+          {snapshot.reminderLogs.length === 0 ? (
+            <p className="py-4 text-xs text-[#233A2B]/65 text-center">
+              Belum ada log pengiriman OTP atau reminder antrian berikutnya.
+            </p>
+          ) : (
+            snapshot.reminderLogs.slice(0, 12).map((log) => (
+              <div key={log.reminderId} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="font-mono-tabular font-bold text-[#FF3B1A] mr-2">
+                    {log.type === 'OTP_LOGIN' ? 'OTP' : 'NEXT'}
+                  </span>
+                  <span className="font-semibold text-[#233A2B]">{log.recipientName}</span>
+                  <span className="text-[#233A2B]/60 ml-1.5 font-mono-tabular">
+                    ({maskWhatsappNumber(log.recipientWhatsapp)})
+                  </span>
+                  <div className="text-[11px] text-[#233A2B]/65 font-mono-tabular">
+                    {log.createdAt.slice(11, 19)} WIB · {log.status} · {log.provider}
+                  </div>
+                </div>
+                {log.waLink && (
+                  <a
+                    href={log.waLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1E7E4E]/12 hover:bg-[#1E7E4E]/22 text-[#1E7E4E] text-[11px] font-bold whitespace-nowrap"
+                  >
+                    <MessageCircle className="w-3 h-3" />
+                    Buka wa.me
+                  </a>
+                )}
+              </div>
+            ))
+          )}
         </div>
       </div>
 
@@ -1026,7 +1173,7 @@ export function AdminConsole({
 
           <form onSubmit={handleSyncSmtFromSheet} className="space-y-2.5">
             <label htmlFor="google-sheet-url" className="block text-xs font-semibold text-[#233A2B]">
-              Sinkronisasi Langsung dari Google Sheets (<span className="font-mono-tabular text-[#FF3B1A]">7 Tab Live &amp; SMT_MASTER A–F</span>)
+              Sinkronisasi Langsung dari Google Sheets (<span className="font-mono-tabular text-[#FF3B1A]">SMT_MASTER A–G, REMINDER_AKUN, SMT_SALES G–T</span>)
             </label>
             <input
               id="google-sheet-url"
@@ -1045,7 +1192,7 @@ export function AdminConsole({
                 onClick={() => void handleSyncAllFromSheet()}
                 icon={<DatabaseBackup className="w-3.5 h-3.5" />}
               >
-                Muat Semua 7 Tab dari Sheets
+                Muat Semua Tab + SMT_SALES
               </Button3D>
               <Button3D
                 type="submit"
@@ -1054,7 +1201,7 @@ export function AdminConsole({
                 loading={busy === 'SHEET_PULL'}
                 icon={<RefreshCw className="w-3.5 h-3.5" />}
               >
-                Tarik Data SMT_MASTER (A–F)
+                Tarik SMT_MASTER (A–G)
               </Button3D>
               <Button3D
                 type="button"
@@ -1079,7 +1226,7 @@ export function AdminConsole({
               </p>
             )}
             <p className="text-[11px] text-[#233A2B]/70">
-              Struktur kolom A–F <span className="font-mono-tabular font-semibold text-[#233A2B]">SMT_MASTER</span>: Employee_ID · SMT_Name · Photo_URL · Active_Status · Role · Specialty.
+              Struktur <span className="font-mono-tabular font-semibold text-[#233A2B]">SMT_MASTER</span> A–G: Employee_ID · SMT_Name · Photo_URL · Active_Status · Role · Specialty · WhatsApp_Number. Tab <span className="font-mono-tabular font-semibold text-[#233A2B]">REMINDER_AKUN</span> &amp; <span className="font-mono-tabular font-semibold text-[#233A2B]">SMT_SALES</span> bersifat baca-saja (tidak pernah ditimpa).
             </p>
           </form>
         </div>
@@ -1194,7 +1341,7 @@ export function AdminConsole({
               dengan data operasional terbaru dari BUDDY QUEUE:
             </p>
             <ul className="grid grid-cols-2 gap-1.5 text-[11px] font-mono-tabular text-[#233A2B] bg-[#EADBBF]/75 rounded-xl p-3 border border-[#233A2B]/15">
-              <li>• SMT_MASTER (A–F)</li>
+              <li>• SMT_MASTER (A–G)</li>
               <li>• DAILY_QUEUE</li>
               <li>• BUDDY_SESSIONS</li>
               <li>• TRANSACTIONS</li>

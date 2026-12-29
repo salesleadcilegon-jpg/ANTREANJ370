@@ -1,48 +1,36 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bell,
-  BellOff,
+  CheckCircle2,
   Clock,
+  ExternalLink,
   Maximize2,
+  MessageCircle,
   Minimize2,
   Move3d,
-  Play,
   Sparkles,
-  Volume2,
-  VolumeX,
+  X,
 } from 'lucide-react';
 import type { PublicQueueSnapshot, StandbySlotCode } from '../types/buddyQueue';
 import { ROTATION_ORDER } from '../shared/queueLogic';
-import {
-  announcementEngine,
-  type AudioSettings,
-  type VoiceStudioPersona,
-} from '../features/announcements/announcementEngine';
-import { buildStationAnnouncementText } from '../utils/voiceText';
+import { maskWhatsappNumber } from '../utils/whatsapp';
 import { formatDurationSeconds, getWibParts } from '../utils/wibTime';
-import { Button3D } from '../components/Button3D';
 import { QueueStage3D, type Card3DSmtData } from '../components/QueueStage3D';
 import { SmtAvatar } from '../components/SmtAvatar';
 
 interface PublicQueueDisplayProps {
   snapshot: PublicQueueSnapshot;
-  audioSettings: AudioSettings;
-  onUpdateAudioSettings: (next: Partial<AudioSettings>) => void;
   onReplayTeaser: () => void;
-  onAudioNotice?: (type: 'success' | 'error', text: string) => void;
 }
 
 export function PublicQueueDisplay({
   snapshot,
-  audioSettings,
-  onUpdateAudioSettings,
   onReplayTeaser,
-  onAudioNotice,
 }: PublicQueueDisplayProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [testingAudio, setTestingAudio] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [clockWib, setClockWib] = useState(() => getWibParts(new Date()));
+  const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -58,6 +46,17 @@ export function PublicQueueDisplay({
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  useEffect(() => {
+    if (!reminderOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setReminderOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [reminderOpen]);
 
   const smtLookup = useMemo(
     () => new Map(snapshot.smtMaster.map((s) => [s.employeeId, s])),
@@ -116,6 +115,11 @@ export function PublicQueueDisplay({
     ? snapshot.waitingQueue.findIndex((q) => q.employeeId === spotlightSmt.employeeId) + 1
     : 0;
   const upcomingQueue = snapshot.waitingQueue.slice(1, 9);
+  const latestReminder = snapshot.latestReminder ?? null;
+  const senderAccount = snapshot.reminderAccount;
+  const waAutoActive = Boolean(snapshot.waGatewayConfigured);
+  const isQueueCompletelyEmpty =
+    snapshot.waitingQueue.length === 0 && snapshot.activeSessions.length === 0;
 
   const handleToggleFullscreen = async () => {
     try {
@@ -126,49 +130,6 @@ export function PublicQueueDisplay({
       }
     } catch {
       // Ignore iframe restriction
-    }
-  };
-
-  const handleActivateAudio = async () => {
-    await announcementEngine.activate();
-    onUpdateAudioSettings({ activated: true });
-    if (snapshot.latestAnnouncement) {
-      announcementEngine.markSeenWithoutPlaying(snapshot.latestAnnouncement.eventId);
-    }
-    const upcomingNames = snapshot.waitingQueue.slice(0, 10).map((q) => q.smtName);
-    if (upcomingNames.length > 0) {
-      void announcementEngine.prewarmUpcoming(upcomingNames, audioSettings.voicePersona);
-    }
-    onAudioNotice?.('success', 'Speaker PC aktif & sinkron otomatis saat SMT menekan Buddy.');
-  };
-
-  const handleTestAnnouncement = async () => {
-    if (testingAudio) return;
-    setTestingAudio(true);
-    try {
-      await announcementEngine.activate();
-      onUpdateAudioSettings({ activated: true });
-      const targetName = snapshot.waitingQueue[0]?.smtName ?? 'Nadia Kusuma';
-      const result = await announcementEngine.announceEvent(
-        `TEST-${Date.now()}`,
-        buildStationAnnouncementText(targetName),
-        { ...audioSettings, activated: true },
-        true,
-      );
-      if (result.fallbackUsed === 'edge-gadis') {
-        onAudioNotice?.(
-          'success',
-          'Kredit Bandara Halus (10x/hari) habis — otomatis diputar dengan suara Gadis.',
-        );
-      } else if (result.engine === 'chime-only') {
-        onAudioNotice?.(
-          'error',
-          result.reason ||
-            'Koneksi Voice Studio belum tersedia — hanya bel bandara diputar agar suara tidak berubah kaku.',
-        );
-      }
-    } finally {
-      setTestingAudio(false);
     }
   };
 
@@ -183,8 +144,8 @@ export function PublicQueueDisplay({
         onSelectCard={(id) => setInspectedId((prev) => (prev === id ? null : id))}
       />
 
-      {/* Top Display Info & Audio Bar */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+      {/* Top Display Info & WhatsApp Reminder Bar */}
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-4">
         <div className="pointer-events-auto rounded-2xl glass-panel px-4 py-2.5">
           <p className="text-[11px] font-bold tracking-wider text-[#FF3B1A] uppercase">
             {snapshot.settings.storeName} · Antrian FIFO 3D
@@ -200,97 +161,132 @@ export function PublicQueueDisplay({
           </div>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto max-w-full pb-1 sm:pb-0 sm:flex-wrap">
-          {!audioSettings.activated ? (
-            <Button3D
-              variant="emerald"
-              size="sm"
-              onClick={handleActivateAudio}
-              icon={<Volume2 className="w-3.5 h-3.5" />}
-              aria-label="Aktifkan Speaker PC"
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 max-w-full">
+          {/* WhatsApp Reminder Status Button + Popover */}
+          <div ref={popoverRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setReminderOpen((prev) => !prev)}
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold shadow-sm cursor-pointer whitespace-nowrap transition-colors ${
+                reminderOpen
+                  ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
+                  : 'bg-[#FAF4E9]/95 border-[#233A2B]/18 text-[#233A2B] hover:border-[#FF3B1A]/70'
+              }`}
+              aria-expanded={reminderOpen}
+              aria-label="Status Reminder WhatsApp"
             >
-              Aktifkan Speaker
-            </Button3D>
-          ) : (
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 shadow-sm shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateAudioSettings({ announcementEnabled: !audioSettings.announcementEnabled })
-                }
-                className="p-1.5 rounded-lg text-[#233A2B] hover:bg-[#233A2B]/10 cursor-pointer"
-                aria-label={
-                  audioSettings.announcementEnabled
-                    ? 'Nonaktifkan Pengumuman Suara'
-                    : 'Aktifkan Pengumuman Suara'
-                }
-              >
-                {audioSettings.announcementEnabled ? (
-                  <Volume2 className="w-4 h-4 text-[#FF3B1A]" />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-[#233A2B]/40" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onUpdateAudioSettings({ bellEnabled: !audioSettings.bellEnabled })}
-                className="p-1.5 rounded-lg text-[#233A2B] hover:bg-[#233A2B]/10 cursor-pointer"
-                aria-label={audioSettings.bellEnabled ? 'Nonaktifkan Bel' : 'Aktifkan Bel'}
-              >
-                {audioSettings.bellEnabled ? (
-                  <Bell className="w-4 h-4 text-[#233A2B]" />
-                ) : (
-                  <BellOff className="w-4 h-4 text-[#233A2B]/40" />
-                )}
-              </button>
-
-              <input
-                type="range"
-                min={0.1}
-                max={1}
-                step={0.05}
-                value={audioSettings.volume}
-                onChange={(e) => onUpdateAudioSettings({ volume: Number(e.target.value) })}
-                aria-label="Volume Pengumuman"
-                className="w-16 sm:w-20 accent-[#FF3B1A] cursor-pointer"
+              <MessageCircle
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  waAutoActive ? 'text-[#25D366]' : 'text-[#FF3B1A]'
+                }`}
               />
-
-              <select
-                value={audioSettings.voicePersona}
-                onChange={(e) =>
-                  onUpdateAudioSettings({
-                    voicePersona: e.target.value as VoiceStudioPersona,
-                  })
-                }
-                aria-label="Pilih Karakter Suara Bandara"
-                className="px-2 py-1 rounded-lg bg-white border border-[#233A2B]/20 text-[11px] font-semibold text-[#233A2B] cursor-pointer focus:outline-none focus:border-[#FF3B1A]"
+              <span>Reminder WA</span>
+              <span
+                className={`hidden sm:inline font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                  reminderOpen
+                    ? 'bg-[#EADBBF]/15 text-[#EADBBF]'
+                    : waAutoActive
+                      ? 'bg-[#233A2B]/10 text-[#233A2B]'
+                      : 'bg-[#FF3B1A]/12 text-[#B8250D]'
+                }`}
               >
-                <option value="gemini-airport">Bandara Halus (Auto Gadis)</option>
-                <option value="id-ID-GadisNeural">Gadis (Bandara)</option>
-                <option value="id-ID-ArdiNeural">Ardi (Natural)</option>
-              </select>
+                {waAutoActive ? 'OTOMATIS' : 'MANUAL'}
+              </span>
+            </button>
 
-              <button
-                type="button"
-                disabled={testingAudio}
-                onClick={handleTestAnnouncement}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF3B1A] disabled:opacity-60 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+            {reminderOpen && (
+              <div
+                className="absolute right-0 mt-2 w-[300px] sm:w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FAF4E9] border border-[#233A2B]/20 shadow-2xl p-4 space-y-3 z-40"
+                role="dialog"
+                aria-label="Detail Reminder WhatsApp"
               >
-                <Play className="w-3 h-3" />
-                {testingAudio ? 'Memutar...' : 'Uji Suara'}
-              </button>
-            </div>
-          )}
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#233A2B]/12">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF3B1A]">
+                      Pengingat Antrian WhatsApp
+                    </div>
+                    <div className="text-xs font-bold text-[#233A2B] truncate mt-0.5">
+                      {senderAccount?.storeName || 'INFORMA CILEGON'}
+                    </div>
+                    <div className="text-[11px] font-mono-tabular text-[#233A2B]/65">
+                      Pengirim: {maskWhatsappNumber(senderAccount?.whatsappNumber)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReminderOpen(false)}
+                    className="p-1 rounded-lg text-[#233A2B]/60 hover:bg-[#233A2B]/10 hover:text-[#233A2B] cursor-pointer"
+                    aria-label="Tutup status reminder"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-[#233A2B]/85">
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 ${
+                      waAutoActive ? 'text-[#233A2B]' : 'text-[#FF3B1A]'
+                    }`}
+                  />
+                  <span>
+                    {waAutoActive
+                      ? 'Gateway WA aktif: otomatis kirim ke giliran #1 saat Buddy ditekan.'
+                      : 'Mode tautan manual (wa.me): gateway server belum disetel.'}
+                  </span>
+                </div>
+
+                {latestReminder ? (
+                  <div className="rounded-xl bg-white/85 border border-[#233A2B]/12 p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-bold text-[#233A2B] uppercase tracking-wide">
+                        Reminder Terakhir
+                      </span>
+                      <span
+                        className={`font-mono-tabular font-bold ${
+                          latestReminder.status === 'SENT'
+                            ? 'text-[#233A2B]'
+                            : 'text-[#B8250D]'
+                        }`}
+                      >
+                        {latestReminder.status}
+                      </span>
+                    </div>
+                    <div className="text-xs font-bold text-[#233A2B] truncate">
+                      {latestReminder.recipientName} ({latestReminder.recipientEmployeeId})
+                    </div>
+                    <div className="text-[11px] font-mono-tabular text-[#233A2B]/65">
+                      Tujuan: {maskWhatsappNumber(latestReminder.recipientWhatsapp)} ·{' '}
+                      {latestReminder.createdAt.slice(11, 16)} WIB
+                    </div>
+                    {latestReminder.waLink && (
+                      <a
+                        href={latestReminder.waLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-center gap-1.5 text-xs font-bold text-[#FF3B1A] hover:underline"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka wa.me</span>
+                      </a>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-white/65 border border-[#233A2B]/10 p-3 text-[11px] text-[#233A2B]/70">
+                    Belum ada reminder terkirim hari ini. Pesan otomatis terpicu setiap kali giliran #1 menekan tombol Buddy.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
             onClick={onReplayTeaser}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#FF3B1A]/70 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-            aria-label="Putar Teaser 12 Detik"
+            aria-label="Putar Teaser Pembuka"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#FF3B1A]" />
-            <span>Teaser 12s</span>
+            <span>Teaser</span>
           </button>
 
           <button
@@ -348,10 +344,19 @@ export function PublicQueueDisplay({
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl glass-panel p-4 text-xs font-medium text-[#233A2B]/80">
-              {snapshot.settings.systemStatus === 'OPEN'
-                ? 'Semua SMT sedang bertugas atau antrian kosong.'
-                : `Status Operasional: ${snapshot.settings.systemStatus} (22:10 WIB).`}
+            <div className="rounded-2xl glass-panel p-4 space-y-1">
+              <div className="text-[11px] font-bold tracking-wider text-[#FF3B1A] uppercase">
+                {snapshot.settings.systemStatus === 'OPEN'
+                  ? 'Antrian Harian Kosong'
+                  : `Status Operasional: ${snapshot.settings.systemStatus}`}
+              </div>
+              <p className="text-xs font-medium text-[#233A2B]/80 leading-relaxed">
+                {snapshot.settings.systemStatus === 'OPEN'
+                  ? isQueueCompletelyEmpty
+                    ? 'Belum ada SMT login & absen GPS hari ini.'
+                    : 'Semua SMT yang sudah login sedang melayani customer.'
+                  : `Tutup operasional ${snapshot.settings.closingTimeWib} WIB.`}
+              </p>
             </div>
           )}
         </div>
@@ -369,7 +374,9 @@ export function PublicQueueDisplay({
 
           {upcomingQueue.length === 0 ? (
             <div className="py-5 text-center text-xs text-[#233A2B]/65">
-              Belum ada SMT tambahan di daftar tunggu.
+              {isQueueCompletelyEmpty
+                ? 'Belum ada SMT login & absen GPS hari ini.'
+                : 'Belum ada SMT tambahan di daftar tunggu.'}
             </div>
           ) : (
             <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">

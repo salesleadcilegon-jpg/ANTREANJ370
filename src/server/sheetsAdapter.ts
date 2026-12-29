@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createInitialDatabase, evaluateClosingAndRollover } from '../shared/queueLogic';
+import {
+  createInitialDatabase,
+  DEFAULT_REMINDER_ACCOUNT,
+  evaluateClosingAndRollover,
+} from '../shared/queueLogic';
 import type {
   AuditLogEntry,
   BuddyQueueDatabase,
@@ -21,13 +25,24 @@ import {
   sanitizeRadiusMeters,
 } from '../utils/geofence';
 import { extractSpreadsheetId, normalizePhotoUrl } from '../utils/photoUrl';
+import { parseLocaleNumber, parseReminderAccountRows, parseSmtSalesRows } from '../utils/smtSales';
+import { normalizeWhatsappNumber } from '../utils/whatsapp';
 import { getWibParts } from '../utils/wibTime';
 
 export const DEFAULT_SPREADSHEET_ID = '1xBeKFihVIBn1n1dhrirKCg_Kn0cyCnpc8LbupFUy46E';
 
+export interface SmtOtpChallenge {
+  codeHash: string;
+  expiresAtMs: number;
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+}
+
 export interface AuthCredentialsStore {
   adminPasscodeHash: string | null;
   smtPinHashes: Record<string, string>;
+  smtOtpChallenges?: Record<string, SmtOtpChallenge>;
 }
 
 interface PersistedEnvelope {
@@ -90,6 +105,19 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
       parsed.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(
         parsed.db.settings.checkInRadiusMeters,
       );
+      // Safe migration for newly introduced fields
+      if (!parsed.db.reminderAccount) {
+        parsed.db.reminderAccount = { ...DEFAULT_REMINDER_ACCOUNT };
+      }
+      if (!Array.isArray(parsed.db.reminderLogs)) {
+        parsed.db.reminderLogs = [];
+      }
+      if (!Array.isArray(parsed.db.smtSalesMtd)) {
+        parsed.db.smtSalesMtd = [];
+      }
+      if (!parsed.credentials.smtOtpChallenges) {
+        parsed.credentials.smtOtpChallenges = {};
+      }
       memoryEnvelopeFallback = parsed;
       // On cold boot of local/serverless store, hydrate once from live Google Sheet if no sessions yet
       if (!hasAttemptedInitialHydration && parsed.db.buddySessions.length === 0) {
@@ -118,6 +146,7 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
     credentials: {
       adminPasscodeHash: null,
       smtPinHashes: {},
+      smtOtpChallenges: {},
     },
   };
   await writeLocalEnvelope(initial);
@@ -137,12 +166,53 @@ async function writeLocalEnvelope(envelope: PersistedEnvelope): Promise<void> {
 }
 
 export const SHEET_TABS: Record<string, string[]> = {
-  // Full Columns A–F: Employee_ID, SMT_Name, Photo_URL, Active_Status, Role, Specialty
-  SMT_MASTER: ['Employee_ID', 'SMT_Name', 'Photo_URL', 'Active_Status', 'Role', 'Specialty'],
+  // Full Columns A–G: Employee_ID, SMT_Name, Photo_URL, Active_Status, Role, Specialty, WhatsApp_Number
+  SMT_MASTER: ['Employee_ID', 'SMT_Name', 'Photo_URL', 'Active_Status', 'Role', 'Specialty', 'WhatsApp_Number'],
   DAILY_QUEUE: ['Date', 'Queue_ID', 'Employee_ID', 'SMT_Name', 'Queue_Number', 'Queue_Status', 'Created_At', 'Updated_At'],
-  BUDDY_SESSIONS: ['Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Entrance', 'Standby_Slot', 'Start_Time', 'End_Time', 'Duration_Seconds', 'Session_Status', 'Transaction_Status'],
-  TRANSACTIONS: ['Transaction_ID', 'Session_ID', 'Date', 'Employee_ID', 'SMT_Name', 'Transaction_Value', 'Transaction_Time', 'Entrance'],
-  DAILY_REPORT: ['Date', 'Total_SMT', 'Total_Buddy', 'Successful_Transactions', 'No_Transactions', 'Unfinished_Sessions', 'Total_Sales', 'Average_Duration_Seconds', 'Closing_Time', 'Report_Status'],
+  BUDDY_SESSIONS: [
+    'Session_ID',
+    'Date',
+    'Employee_ID',
+    'SMT_Name',
+    'Entrance',
+    'Standby_Slot',
+    'Start_Time',
+    'End_Time',
+    'Duration_Seconds',
+    'Session_Status',
+    'Transaction_Status',
+    'Fpro_Count',
+    'Comser_Value',
+    'Pending_Value',
+    'Pending_Reason',
+  ],
+  TRANSACTIONS: [
+    'Transaction_ID',
+    'Session_ID',
+    'Date',
+    'Employee_ID',
+    'SMT_Name',
+    'Transaction_Value',
+    'Transaction_Time',
+    'Entrance',
+    'Fpro_Count',
+    'Comser_Value',
+  ],
+  DAILY_REPORT: [
+    'Date',
+    'Total_SMT',
+    'Total_Buddy',
+    'Successful_Transactions',
+    'No_Transactions',
+    'Unfinished_Sessions',
+    'Total_Sales',
+    'Average_Duration_Seconds',
+    'Closing_Time',
+    'Report_Status',
+    'Total_Fpro',
+    'Total_Comser',
+    'Total_Pending_Value',
+  ],
   SYSTEM_SETTINGS: ['Setting_Key', 'Setting_Value'],
   AUDIT_LOG: ['Timestamp', 'User', 'Action', 'Previous_Value', 'New_Value'],
 };
@@ -195,6 +265,7 @@ export function parseSmtMasterRows(rows: string[][]): SmtMasterRecord[] {
     const colD = (row[3] ?? '').trim().toUpperCase(); // Active_Status
     const colE = (row[4] ?? '').trim().toUpperCase().replace(/\s+/g, '_'); // Role
     const colF = (row[5] ?? '').trim(); // Specialty
+    const colG = (row[6] ?? '').trim(); // WhatsApp_Number
 
     if (!colA || !colB) continue;
     // Skip header row
@@ -225,6 +296,7 @@ export function parseSmtMasterRows(rows: string[][]): SmtMasterRecord[] {
       activeStatus,
       role,
       specialty: colF || 'Sales Marketing Team',
+      whatsappNumber: normalizeWhatsappNumber(colG) || '',
     });
   }
 
@@ -251,7 +323,7 @@ export async function pullSmtMasterFromGoogleSheet(
       const encodedId = encodeURIComponent(spreadsheetId);
       const data = await sheetsRestRequest<{ values?: string[][] }>(
         oauthBearerToken,
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:F200`,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:G200`,
       );
       const records = parseSmtMasterRows(data.values ?? []);
       if (records.length > 0) {
@@ -271,7 +343,7 @@ export async function pullSmtMasterFromGoogleSheet(
       const encodedId = encodeURIComponent(spreadsheetId);
       const data = await sheetsRestRequest<{ values?: string[][] }>(
         accessToken,
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:F200`,
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:G200`,
       );
       const records = parseSmtMasterRows(data.values ?? []);
       if (records.length > 0) {
@@ -308,10 +380,10 @@ export async function pullSmtMasterFromGoogleSheet(
     }
   }
 
-  // 4. Google Sheets gviz CSV (columns A:F)
+  // 4. Google Sheets gviz CSV (columns A:G)
   for (const sheetTab of ['SMT_MASTER', 'SMT MASTER']) {
     try {
-      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&range=A1:F200`;
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&range=A1:G200`;
       const resp = await fetch(url, { redirect: 'follow' });
       if (!resp.ok) continue;
       const csvText = await resp.text();
@@ -332,7 +404,7 @@ export async function pullSmtMasterFromGoogleSheet(
 
   return {
     ok: false,
-    error: 'Gagal membaca sheet SMT_MASTER (kolom A–F). Pastikan tab bernama SMT_MASTER dan Spreadsheet dapat diakses.',
+    error: 'Gagal membaca sheet SMT_MASTER (kolom A–G). Pastikan tab bernama SMT_MASTER dan Spreadsheet dapat diakses.',
   };
 }
 
@@ -357,11 +429,26 @@ function buildDatabaseFromTabRows(
   const db: BuddyQueueDatabase = structuredClone(fallbackBase);
   const wib = getWibParts(new Date());
 
-  // 1. SMT_MASTER (A–F)
+  // 1. SMT_MASTER (A–G)
   const smtRows = tabRows.SMT_MASTER ?? [];
   const parsedSmt = parseSmtMasterRows(smtRows);
   if (parsedSmt.length > 0) {
     db.smtMaster = parsedSmt;
+  }
+
+  // 1b. REMINDER_AKUN (A–B) — read-only reference tab
+  const reminderRows = tabRows.REMINDER_AKUN ?? [];
+  if (reminderRows.length > 0) {
+    db.reminderAccount = parseReminderAccountRows(reminderRows, DEFAULT_REMINDER_ACCOUNT);
+  }
+
+  // 1c. SMT_SALES (A–T) — read-only MTD comparison tab
+  const salesRows = tabRows.SMT_SALES ?? [];
+  if (salesRows.length > 0) {
+    const parsedSales = parseSmtSalesRows(salesRows);
+    if (parsedSales.length > 0) {
+      db.smtSalesMtd = parsedSales;
+    }
   }
 
   // 2. SYSTEM_SETTINGS (handles merged "Setting_Key store_name" header gracefully)
@@ -480,6 +567,10 @@ function buildDatabaseFromTabRows(
       transactionStatus:
         txStatus === 'SUCCESS' || txStatus === 'NO_TRANSACTION' ? txStatus : 'PENDING',
       transactionValue: 0,
+      fproCount: Math.max(0, Math.round(parseLocaleNumber(r[11]))),
+      comserValue: Math.max(0, Math.round(parseLocaleNumber(r[12]))),
+      pendingValue: Math.max(0, Math.round(parseLocaleNumber(r[13]))),
+      pendingReason: (r[14] ?? '').trim() || undefined,
     });
   }
 
@@ -505,6 +596,8 @@ function buildDatabaseFromTabRows(
       employeeId,
       smtName: (r[4] ?? employeeId).trim(),
       transactionValue,
+      fproCount: Math.max(0, Math.round(parseLocaleNumber(r[8]))),
+      comserValue: Math.max(0, Math.round(parseLocaleNumber(r[9]))),
       transactionTime: (r[6] ?? wib.isoWib).trim(),
       entrance: normalizeEntrance((r[7] ?? '').trim(), slotFromSession),
       standbySlot: slotFromSession,
@@ -535,6 +628,9 @@ function buildDatabaseFromTabRows(
       averageDurationSeconds: Number(r[7] ?? 0) || 0,
       closingTime: (r[8] ?? db.settings.closingTimeWib).trim(),
       reportStatus: (r[9] ?? '').trim().toUpperCase() === 'FINALIZED' ? 'FINALIZED' : 'IN_PROGRESS',
+      totalFpro: Math.max(0, Math.round(parseLocaleNumber(r[10]))),
+      totalComser: Math.max(0, Math.round(parseLocaleNumber(r[11]))),
+      totalPendingValue: Math.max(0, Math.round(parseLocaleNumber(r[12]))),
     });
   }
   if (parsedReports.length > 0) db.dailyReports = parsedReports;
@@ -576,17 +672,19 @@ export async function hydrateDatabaseFromGoogleSheet(
     return { ok: false, error: 'Spreadsheet ID tidak valid.' };
   }
   const baseDb = createInitialDatabase(new Date());
-  const tabNames = Object.keys(SHEET_TABS);
+  const readTabs = [...Object.keys(SHEET_TABS), 'REMINDER_AKUN', 'SMT_SALES'];
 
   const tryBatchGet = async (token: string, source: string) => {
-    const rangesQuery = tabNames.map((t) => `ranges=${encodeURIComponent(`${t}!A1:L500`)}`).join('&');
+    const rangesQuery = readTabs
+      .map((t) => `ranges=${encodeURIComponent(t === 'SMT_SALES' ? `${t}!A1:T500` : `${t}!A1:P500`)}`)
+      .join('&');
     const data = await sheetsRestRequest<{ valueRanges?: Array<{ range?: string; values?: string[][] }> }>(
       token,
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${rangesQuery}`,
     );
     const tabRows: Record<string, string[][]> = {};
     (data.valueRanges ?? []).forEach((vr, idx) => {
-      tabRows[tabNames[idx]] = vr.values ?? [];
+      tabRows[readTabs[idx]] = vr.values ?? [];
     });
     if ((tabRows.SMT_MASTER ?? []).length === 0) return null;
     return {
@@ -632,11 +730,33 @@ export async function hydrateDatabaseFromGoogleSheet(
           data?: Record<string, string[][]>;
         };
         if (json.ok && json.data && Array.isArray(json.data.SMT_MASTER) && json.data.SMT_MASTER.length > 0) {
+          const mergedData: Record<string, string[][]> = { ...json.data };
+          const missingRefTabs = (['REMINDER_AKUN', 'SMT_SALES'] as const).filter(
+            (t) => !Array.isArray(mergedData[t]) || mergedData[t].length === 0,
+          );
+          if (missingRefTabs.length > 0) {
+            await Promise.all(
+              missingRefTabs.map(async (tab) => {
+                try {
+                  const rangeParam = tab === 'SMT_SALES' ? '&range=A1:T500' : '';
+                  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}${rangeParam}`;
+                  const r = await fetch(url, { redirect: 'follow' });
+                  if (r.ok) {
+                    const text = await r.text();
+                    const parsedRows = parseCsvTable(text);
+                    if (parsedRows.length > 0) mergedData[tab] = parsedRows;
+                  }
+                } catch {
+                  // Ignore optional fallback fetch failure
+                }
+              }),
+            );
+          }
           return {
             ok: true,
             source: 'gas_lockservice',
             spreadsheetId,
-            db: buildDatabaseFromTabRows(json.data, baseDb),
+            db: buildDatabaseFromTabRows(mergedData, baseDb),
           };
         }
       }
@@ -645,11 +765,12 @@ export async function hydrateDatabaseFromGoogleSheet(
     }
   }
 
-  // Fallback: parallel gviz CSV fetch of all 7 tabs
+  // Fallback: parallel gviz CSV fetch of core + reference tabs (never writes to REMINDER_AKUN or SMT_SALES)
   try {
     const entries = await Promise.all(
-      tabNames.map(async (tab) => {
-        const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+      readTabs.map(async (tab) => {
+        const rangeParam = tab === 'SMT_SALES' ? '&range=A1:T500' : '';
+        const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}${rangeParam}`;
         const resp = await fetch(url, { redirect: 'follow' });
         if (!resp.ok) return [tab, [] as string[][]] as const;
         const text = await resp.text();
@@ -803,7 +924,7 @@ async function syncToGoogleSheetsWithToken(
 
   const dataUpdates: Array<{ range: string; values: Array<Array<string | number>> }> = [
     {
-      range: 'SMT_MASTER!A1:F200',
+      range: 'SMT_MASTER!A1:G200',
       values: [
         SHEET_TABS.SMT_MASTER,
         ...db.smtMaster.map((s) => [
@@ -813,6 +934,7 @@ async function syncToGoogleSheetsWithToken(
           s.activeStatus,
           s.role,
           s.specialty || '',
+          s.whatsappNumber || '',
         ]),
       ],
     },
@@ -848,6 +970,10 @@ async function syncToGoogleSheetsWithToken(
           b.durationSeconds,
           b.sessionStatus,
           b.transactionStatus,
+          b.fproCount ?? 0,
+          b.comserValue ?? 0,
+          b.pendingValue ?? 0,
+          b.pendingReason ?? '',
         ]),
       ],
     },
@@ -864,6 +990,8 @@ async function syncToGoogleSheetsWithToken(
           t.transactionValue,
           t.transactionTime,
           t.entrance,
+          t.fproCount ?? 0,
+          t.comserValue ?? 0,
         ]),
       ],
     },
@@ -882,6 +1010,9 @@ async function syncToGoogleSheetsWithToken(
           r.averageDurationSeconds,
           r.closingTime,
           r.reportStatus,
+          r.totalFpro ?? 0,
+          r.totalComser ?? 0,
+          r.totalPendingValue ?? 0,
         ]),
       ],
     },

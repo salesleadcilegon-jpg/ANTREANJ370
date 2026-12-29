@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateCrPercent, generateWeeklyInsights } from './weeklyInsights';
 import { DEFAULT_SMT_MASTER } from '../shared/queueLogic';
-import type { BuddySessionRecord, TransactionRecord } from '../types/buddyQueue';
+import type {
+  BuddySessionRecord,
+  SmtSalesMtdRecord,
+  TransactionRecord,
+} from '../types/buddyQueue';
 
 test('calculateCrPercent computes accurate Conversion Rate from completed buddy sessions', () => {
   assert.equal(calculateCrPercent(0, 0), 0);
@@ -10,7 +14,7 @@ test('calculateCrPercent computes accurate Conversion Rate from completed buddy 
   assert.equal(calculateCrPercent(1, 3), 33.3);
 });
 
-test('generateWeeklyInsights classifies SMT characteristics with casual Indonesian copy from actual sessions', () => {
+test('generateWeeklyInsights computes Fpro, Comser, Pending value, and compares with SMT_SALES MTD', () => {
   const refDate = new Date('2026-12-17T15:00:00+07:00');
   const sessions: BuddySessionRecord[] = [
     {
@@ -26,6 +30,8 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
       sessionStatus: 'COMPLETED',
       transactionStatus: 'SUCCESS',
       transactionValue: 18000000,
+      fproCount: 2,
+      comserValue: 650000,
     },
     {
       sessionId: 'S-2',
@@ -40,6 +46,8 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
       sessionStatus: 'COMPLETED',
       transactionStatus: 'SUCCESS',
       transactionValue: 9000000,
+      fproCount: 1,
+      comserValue: 350000,
     },
     {
       sessionId: 'S-3',
@@ -54,6 +62,8 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
       sessionStatus: 'COMPLETED',
       transactionStatus: 'NO_TRANSACTION',
       transactionValue: 0,
+      pendingValue: 4200000,
+      pendingReason: 'Banding harga dulu',
     },
   ];
   const transactions: TransactionRecord[] = [
@@ -64,6 +74,8 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
       employeeId: 'SMT-101',
       smtName: 'Rizky Pratama',
       transactionValue: 18000000,
+      fproCount: 2,
+      comserValue: 650000,
       transactionTime: '2026-12-17T10:20:00+07:00',
       entrance: 'Gate Entrance 1, Floor 1',
       standbySlot: 'L1-A',
@@ -75,9 +87,24 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
       employeeId: 'SMT-101',
       smtName: 'Rizky Pratama',
       transactionValue: 9000000,
+      fproCount: 1,
+      comserValue: 350000,
       transactionTime: '2026-12-16T14:15:00+07:00',
       entrance: 'Gate Entrance 1, Floor 1',
       standbySlot: 'L1-B',
+    },
+  ];
+  const smtSalesMtd: SmtSalesMtdRecord[] = [
+    {
+      employeeId: 'SMT-101',
+      smtName: 'Rizky Pratama',
+      targetMtd: 40000000,
+      actualMtd: 54000000,
+      gap: 14000000,
+      achievementPercent: 135,
+      category: 'STAR',
+      updatedDate: '17-Des-2026',
+      deptBreakdown: [{ dept: 'LIVING', sales: 32000000 }],
     },
   ];
 
@@ -85,6 +112,7 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
     smtMaster: DEFAULT_SMT_MASTER,
     sessions,
     transactions,
+    smtSalesMtd,
     referenceDate: refDate,
   });
 
@@ -92,8 +120,16 @@ test('generateWeeklyInsights classifies SMT characteristics with casual Indonesi
   assert.equal(report.successCount, 2);
   assert.equal(report.failCount, 1);
   assert.equal(report.overallCrPercent, 66.7);
+  assert.equal(report.successSalesValue, 27000000);
+  assert.equal(report.failedPendingValue, 4200000);
+  assert.equal(report.totalFpro, 3);
+  assert.equal(report.totalComser, 1000000);
+  assert.equal(report.mtdTotalTarget, 40000000);
+  assert.equal(report.mtdTotalActual, 54000000);
+  assert.equal(report.mtdAchievementPct, 135);
+  assert.equal(report.mtdUpdatedDate, '17-Des-2026');
   assert.equal(report.smtInsights[0].employeeId, 'SMT-101');
   assert.equal(report.smtInsights[0].crPercent, 100);
+  assert.equal(report.smtInsights[0].buddyShareOfMtdPct, 50);
   assert.equal(report.smtInsights[0].archetype, 'Paling Gacor Closing');
-  assert.ok(report.smtInsights[0].casualInsight.includes('100%'));
 });

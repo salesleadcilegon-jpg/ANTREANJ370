@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LocateFixed, Lock, MapPin, ShieldCheck, User, X } from 'lucide-react';
+import { LocateFixed, Lock, MapPin, MessageCircle, ShieldCheck, User, X } from 'lucide-react';
 import type {
   AuthSessionUser,
   PublicQueueSnapshot,
@@ -7,9 +7,11 @@ import type {
 } from '../types/buddyQueue';
 import {
   apiLoginWithGoogleAdmin,
+  apiRequestSmtOtp,
   claimAdminPasscode,
   fetchAuthStatus,
   loginWithRole,
+  type RequestOtpResponse,
 } from '../services/apiClient';
 import {
   getGoogleWorkspaceAccessToken,
@@ -21,6 +23,7 @@ import {
   DEFAULT_STORE_LONGITUDE,
   evaluateStoreGeofence,
 } from '../utils/geofence';
+import { maskWhatsappNumber } from '../utils/whatsapp';
 import { Button3D } from './Button3D';
 
 interface StoreGeofenceInfo {
@@ -91,9 +94,11 @@ export function AuthModal({
 }: AuthModalProps) {
   const [tab, setTab] = useState<'SMT' | 'ADMIN' | 'DISPLAY'>(defaultTab);
   const [adminClaimed, setAdminClaimed] = useState(true);
-  const [claimedSmtIds, setClaimedSmtIds] = useState<string[]>([]);
   const [employeeId, setEmployeeId] = useState(smtList[0]?.employeeId ?? 'SMT-101');
   const [passcode, setPasscode] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpResult, setOtpResult] = useState<RequestOtpResponse | null>(null);
+  const [sendingOtp, setSendingOtp] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -111,12 +116,13 @@ export function AuthModal({
     setTab(defaultTab);
     setError(null);
     setPasscode('');
+    setOtpCode('');
+    setOtpResult(null);
     setGpsReading(null);
     setGpsHint(null);
     fetchAuthStatus()
       .then((res) => {
         setAdminClaimed(res.adminClaimed);
-        setClaimedSmtIds(res.claimedSmtIds);
       })
       .catch(() => {});
   }, [open, defaultTab]);
@@ -130,7 +136,7 @@ export function AuthModal({
 
   if (!open) return null;
 
-  const isSelectedSmtClaimed = claimedSmtIds.includes(employeeId);
+  const selectedSmt = smtList.find((s) => s.employeeId === employeeId);
   const existingGoogleToken = getGoogleWorkspaceAccessToken();
 
   const requestDeviceGps = (): Promise<GpsReading> => {
@@ -224,6 +230,40 @@ export function AuthModal({
     }
   };
 
+  const handleRequestOtp = async () => {
+    setError(null);
+    setSendingOtp(true);
+    try {
+      let reading = gpsReading;
+      if (!reading) {
+        setGpsHint('Membaca titik koordinat GPS perangkat...');
+        reading = await requestDeviceGps();
+        setGpsReading(reading);
+      }
+      if (!reading.withinRadius) {
+        setGpsHint(
+          `Di luar area (${reading.distanceMeters} m). Maksimum radius absensi ${checkInRadius} m.`,
+        );
+        throw new Error(
+          `Lokasi di luar area toko (${reading.distanceMeters} m dari ${storeName}, batas ${checkInRadius} m).`,
+        );
+      }
+      setGpsHint(`Lokasi valid — jarak ${reading.distanceMeters} m dari ${storeName}.`);
+      const res = await apiRequestSmtOtp({
+        employeeId,
+        latitude: reading.lat,
+        longitude: reading.lng,
+        accuracyMeters: reading.accuracy,
+      });
+      setOtpResult(res);
+      setOtpCode('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengirim kode OTP WhatsApp.');
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -244,6 +284,10 @@ export function AuthModal({
           onClose();
         }
       } else {
+        const cleanOtp = otpCode.replace(/\D/g, '');
+        if (cleanOtp.length !== 6) {
+          throw new Error('Masukkan kode OTP 6 digit yang dikirim ke WhatsApp Anda.');
+        }
         let reading = gpsReading;
         if (!reading) {
           setGpsHint('Memverifikasi titik GPS Anda di lokasi toko...');
@@ -262,7 +306,7 @@ export function AuthModal({
         const res = await loginWithRole({
           role: 'SMT',
           employeeId,
-          passcode,
+          otpCode: cleanOtp,
           latitude: reading.lat,
           longitude: reading.lng,
           accuracyMeters: reading.accuracy,
@@ -330,7 +374,7 @@ export function AuthModal({
 
         {tab === 'ADMIN' && (
           <div className="rounded-2xl bg-[#EADBBF]/70 border border-[#233A2B]/15 px-3.5 py-2.5 text-[11px] text-[#233A2B]/80 leading-relaxed">
-            Login Passcode, Antrian, Sinkronisasi CSV/GAS, dan <strong>Voice Studio</strong> berjalan penuh tanpa Firebase.
+            Login Passcode, Antrian, Sinkronisasi Sheets, dan <strong>Reminder WhatsApp</strong> berjalan penuh tanpa Firebase.
           </div>
         )}
 
@@ -344,7 +388,12 @@ export function AuthModal({
                 <select
                   id="login-smt"
                   value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
+                  onChange={(e) => {
+                    setEmployeeId(e.target.value);
+                    setOtpResult(null);
+                    setOtpCode('');
+                    setError(null);
+                  }}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
                 >
                   {smtList
@@ -355,24 +404,12 @@ export function AuthModal({
                       </option>
                     ))}
                 </select>
-              </div>
-
-              <div>
-                <label htmlFor="login-smt-pin" className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5">
-                  {isSelectedSmtClaimed
-                    ? 'PIN SMT'
-                    : 'Daftarkan PIN SMT Pertama Kali (min. 4 digit)'}
-                </label>
-                <input
-                  id="login-smt-pin"
-                  type="password"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Masukkan PIN SMT"
-                  required
-                  minLength={4}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-sm text-[#233A2B] placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]"
-                />
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#233A2B]/70">
+                  <span>No. WhatsApp (Kolom G):</span>
+                  <span className="font-mono-tabular font-semibold text-[#233A2B]">
+                    {maskWhatsappNumber(selectedSmt?.whatsappNumber)}
+                  </span>
+                </div>
               </div>
 
               {/* Mandatory GPS Attendance inside SMT Login */}
@@ -380,16 +417,16 @@ export function AuthModal({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#FF3B1A]">
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    Absensi Lokasi GPS (Wajib)
+                    Langkah 1 · Absensi Lokasi GPS (Wajib)
                   </div>
                   <p className="text-[11px] text-[#233A2B]/75 mt-0.5 leading-snug">
-                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m</strong>. Saat berhasil login, Anda otomatis terdaftar di antrian FIFO.
+                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m</strong>. Login berhasil otomatis memasukkan Anda ke antrian hari ini.
                   </p>
                 </div>
 
                 <button
                   type="button"
-                  disabled={locating || loading}
+                  disabled={locating || loading || sendingOtp}
                   onClick={() => void handleCaptureGps()}
                   className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold transition-colors cursor-pointer disabled:opacity-60 ${
                     gpsReading?.withinRadius
@@ -420,6 +457,67 @@ export function AuthModal({
                     {gpsHint}
                   </p>
                 )}
+              </div>
+
+              {/* Step 2: Generate & Verify WhatsApp OTP */}
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={sendingOtp || loading || locating}
+                  onClick={() => void handleRequestOtp()}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-[#1E7E4E] hover:bg-[#196B42] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>
+                    {sendingOtp
+                      ? 'Membuat & Mengirim OTP...'
+                      : otpResult
+                        ? 'Kirim Ulang Kode OTP WhatsApp'
+                        : 'Langkah 2 · Kirim Kode OTP WhatsApp'}
+                  </span>
+                </button>
+
+                {otpResult && (
+                  <div className="rounded-xl bg-white/90 border border-[#233A2B]/18 p-3 space-y-2 text-[11px] text-[#233A2B]/85">
+                    <p className="leading-snug">{otpResult.message}</p>
+                    {otpResult.previewOtp && (
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-[#FFF3D8] border border-[#C9880D]/40 px-3 py-2">
+                        <span className="font-semibold text-[#6F4804]">Mode Uji (Gateway belum disetel)</span>
+                        <span className="font-mono-tabular text-sm font-extrabold tracking-[0.2em] text-[#233A2B]">
+                          {otpResult.previewOtp}
+                        </span>
+                      </div>
+                    )}
+                    {otpResult.waLink && otpResult.deliveryMode === 'MANUAL_WA_LINK' && (
+                      <a
+                        href={otpResult.waLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 font-bold text-[#1E7E4E] hover:underline"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        Kirim kode lewat tautan WhatsApp (wa.me)
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="login-smt-otp" className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5">
+                    Masukkan Kode OTP 6 Digit
+                  </label>
+                  <input
+                    id="login-smt-otp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="Contoh: 482910"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/20 text-base font-mono-tabular font-bold tracking-[0.25em] text-[#233A2B] placeholder:tracking-normal placeholder:font-normal placeholder:text-sm placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]"
+                  />
+                </div>
               </div>
             </>
           )}
@@ -480,11 +578,9 @@ export function AuthModal({
               ? 'Simpan & Masuk sebagai Admin'
               : tab === 'ADMIN'
                 ? 'Masuk Admin dengan Passcode'
-                : tab === 'SMT' && !isSelectedSmtClaimed
-                  ? 'Daftarkan PIN, Absen & Masuk'
-                  : tab === 'SMT'
-                    ? 'Absen GPS & Masuk Antrian'
-                    : `Masuk sebagai ${tab}`}
+                : tab === 'SMT'
+                  ? 'Verifikasi OTP & Masuk Antrian'
+                  : `Masuk sebagai ${tab}`}
           </Button3D>
         </form>
 

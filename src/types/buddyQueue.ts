@@ -29,6 +29,46 @@ export interface SmtMasterRecord {
   activeStatus: 'ACTIVE' | 'INACTIVE';
   role: 'SMT' | 'SENIOR_SMT' | 'LEAD_SMT';
   specialty?: string;
+  whatsappNumber?: string; // Column G of SMT_MASTER
+}
+
+export interface ReminderAccountConfig {
+  storeName: string; // Column A of REMINDER_AKUN
+  whatsappNumber: string; // Column B of REMINDER_AKUN
+}
+
+export interface WhatsAppReminderLog {
+  reminderId: string;
+  type: 'NEXT_QUEUE' | 'OTP_LOGIN';
+  senderStore: string;
+  senderWhatsapp: string;
+  recipientEmployeeId: string;
+  recipientName: string;
+  recipientWhatsapp: string;
+  standbySlot?: StandbySlotCode;
+  message: string;
+  status: 'SENT' | 'PENDING_MANUAL' | 'FAILED' | 'SKIPPED_NO_PHONE';
+  provider: string;
+  waLink: string;
+  error?: string;
+  createdAt: string;
+}
+
+export interface SmtSalesDeptItem {
+  dept: string;
+  sales: number;
+}
+
+export interface SmtSalesMtdRecord {
+  employeeId: string;
+  smtName: string;
+  targetMtd: number;
+  actualMtd: number;
+  gap: number;
+  achievementPercent: number;
+  category: string; // Column G of SMT_SALES
+  updatedDate: string; // Column J of SMT_SALES
+  deptBreakdown: SmtSalesDeptItem[]; // Columns Q–T of SMT_SALES
 }
 
 export interface DailyQueueEntry {
@@ -55,6 +95,10 @@ export interface BuddySessionRecord {
   sessionStatus: SessionStatus;
   transactionStatus: TransactionOutcome;
   transactionValue: number;
+  fproCount?: number;
+  comserValue?: number;
+  pendingValue?: number;
+  pendingReason?: string;
   notes?: string;
 }
 
@@ -65,6 +109,8 @@ export interface TransactionRecord {
   employeeId: string;
   smtName: string;
   transactionValue: number;
+  fproCount?: number;
+  comserValue?: number;
   transactionTime: string;
   entrance: EntranceName;
   standbySlot: StandbySlotCode;
@@ -78,6 +124,9 @@ export interface DailyReportRecord {
   noTransactions: number;
   unfinishedSessions: number;
   totalSales: number;
+  totalFpro?: number;
+  totalComser?: number;
+  totalPendingValue?: number;
   averageDurationSeconds: number;
   closingTime: string;
   reportStatus: DailyReportStatus;
@@ -121,6 +170,9 @@ export interface SystemSettingsState {
 export interface BuddyQueueDatabase {
   settings: SystemSettingsState;
   smtMaster: SmtMasterRecord[];
+  reminderAccount: ReminderAccountConfig;
+  reminderLogs: WhatsAppReminderLog[];
+  smtSalesMtd: SmtSalesMtdRecord[];
   dailyQueue: DailyQueueEntry[];
   buddySessions: BuddySessionRecord[];
   transactions: TransactionRecord[];
@@ -142,6 +194,10 @@ export interface AuthSessionUser {
 export interface PublicQueueSnapshot {
   settings: SystemSettingsState;
   smtMaster: SmtMasterRecord[];
+  reminderAccount: ReminderAccountConfig;
+  reminderLogs: WhatsAppReminderLog[];
+  smtSalesMtd: SmtSalesMtdRecord[];
+  waGatewayConfigured: boolean;
   waitingQueue: DailyQueueEntry[];
   pausedQueue: DailyQueueEntry[];
   frozenQueue: DailyQueueEntry[];
@@ -153,6 +209,7 @@ export interface PublicQueueSnapshot {
   dailyReports: DailyReportRecord[];
   auditLog: AuditLogEntry[];
   latestAnnouncement: AnnouncementEvent | null;
+  latestReminder: WhatsAppReminderLog | null;
   serverTimeWib: string;
   serverDateWib: string;
   isClosingTimePassed: boolean;

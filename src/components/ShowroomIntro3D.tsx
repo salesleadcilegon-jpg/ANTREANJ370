@@ -1,51 +1,77 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
-import * as THREE from 'three';
-import {
-  ArrowRight,
-  BarChart3,
-  FileSpreadsheet,
-  Lock,
-  MonitorPlay,
-  Repeat2,
-  Sparkles,
-  Volume2,
-} from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { ArrowRight, Pause, Play } from 'lucide-react';
 import type { PublicQueueSnapshot } from '../types/buddyQueue';
-import { calculateCrPercent } from '../utils/weeklyInsights';
-import { formatIdr } from '../utils/wibTime';
-import { Button3D } from './Button3D';
+import { normalizePhotoUrl } from '../utils/photoUrl';
+import smtRizkyFallback from '../assets/images/smt_rizky_portrait_1797516624465.jpg';
+import smtNadiaFallback from '../assets/images/smt_nadia_portrait_1797516627407.jpg';
+import smtFajarFallback from '../assets/images/smt_fajar_portrait_1797516628524.jpg';
+import smtSitiFallback from '../assets/images/smt_siti_portrait_1797516628817.jpg';
+import smtBagasFallback from '../assets/images/smt_bagas_portrait_1797516628001.jpg';
+import smtDewiFallback from '../assets/images/smt_dewi_portrait_1797516630924.jpg';
 
 interface ShowroomIntro3DProps {
   snapshot?: PublicQueueSnapshot | null;
   onComplete: () => void;
 }
 
+interface CinemaSlide {
+  employeeId: string;
+  smtName: string;
+  role: string;
+  specialty: string;
+  photoUrl: string;
+  fallbackUrl: string;
+}
+
+const FALLBACK_PORTRAITS = [
+  {
+    employeeId: 'SMT-101',
+    smtName: 'Rizky Pratama',
+    role: 'Senior SMT',
+    specialty: 'Living & Sofa',
+    url: smtRizkyFallback,
+  },
+  {
+    employeeId: 'SMT-102',
+    smtName: 'Nadia Kusuma',
+    role: 'SMT',
+    specialty: 'Bedroom & Mattress',
+    url: smtNadiaFallback,
+  },
+  {
+    employeeId: 'SMT-103',
+    smtName: 'Fajar Hidayat',
+    role: 'SMT',
+    specialty: 'Dining & Kitchen',
+    url: smtFajarFallback,
+  },
+  {
+    employeeId: 'SMT-104',
+    smtName: 'Siti Rahma',
+    role: 'Senior SMT',
+    specialty: 'Lighting & Decor',
+    url: smtSitiFallback,
+  },
+  {
+    employeeId: 'SMT-105',
+    smtName: 'Bagas Saputra',
+    role: 'SMT',
+    specialty: 'Commercial & Office',
+    url: smtBagasFallback,
+  },
+  {
+    employeeId: 'SMT-106',
+    smtName: 'Dewi Lestari',
+    role: 'SMT',
+    specialty: 'Storage & Wardrobe',
+    url: smtDewiFallback,
+  },
+];
+
 const TEASER_DURATION_MS = 12000;
-
-interface RecapCardItem {
-  id: string;
-  tag: string;
-  title: string;
-  metric: string;
-  subtitle: string;
-  icon: typeof MonitorPlay;
-}
-
-function detectSoftwareGl(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
+const INTRO_TITLE_END_MS = 1750;
+const FINALE_START_MS = 10200;
 
 function formatSecondsMMSS(ms: number): string {
   const sec = Math.min(12, Math.max(0, Math.floor(ms / 1000)));
@@ -53,429 +79,367 @@ function formatSecondsMMSS(ms: number): string {
 }
 
 export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) {
-  const mountRef = useRef<HTMLDivElement | null>(null);
+  const prefersReducedMotion = useReducedMotion();
   const completedRef = useRef(false);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [orbitAngle, setOrbitAngle] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const pausedRef = useRef(false);
+  pausedRef.current = paused;
 
-  const cards = useMemo<RecapCardItem[]>(() => {
-    const totalWaiting = snapshot?.waitingQueue.length ?? 8;
-    const activeCount = snapshot?.activeSessions.length ?? 0;
-    const totalSmt = snapshot?.smtMaster.filter((s) => s.activeStatus === 'ACTIVE').length ?? 8;
-    const firstSmt = snapshot?.waitingQueue[0]?.smtName ?? 'Rizky Pratama';
+  const slides = useMemo<CinemaSlide[]>(() => {
+    const activeSmts = (snapshot?.smtMaster ?? []).filter((s) => s.activeStatus === 'ACTIVE');
+    if (activeSmts.length === 0) {
+      return FALLBACK_PORTRAITS.map((p) => ({
+        employeeId: p.employeeId,
+        smtName: p.smtName,
+        role: p.role,
+        specialty: p.specialty,
+        photoUrl: p.url,
+        fallbackUrl: p.url,
+      }));
+    }
 
-    const completed = (snapshot?.allSessions ?? []).filter((s) => s.sessionStatus === 'COMPLETED');
-    const successCount = completed.filter((s) => s.transactionStatus === 'SUCCESS').length;
-    const failCount = completed.filter((s) => s.transactionStatus === 'NO_TRANSACTION').length;
-    const crPercent = calculateCrPercent(successCount, completed.length);
-    const totalSales = (snapshot?.allTransactions ?? []).reduce(
-      (sum, t) => sum + t.transactionValue,
-      0,
-    );
+    return activeSmts.slice(0, 8).map((s, idx) => {
+      const fallback = FALLBACK_PORTRAITS[idx % FALLBACK_PORTRAITS.length].url;
+      const resolved = normalizePhotoUrl(s.photoUrl);
+      return {
+        employeeId: s.employeeId,
+        smtName: s.smtName,
+        role: s.role || 'Sales Marketing Team',
+        specialty: s.specialty || 'Informa Cilegon Mall',
+        photoUrl: resolved || fallback,
+        fallbackUrl: fallback,
+      };
+    });
+  }, [snapshot?.smtMaster]);
 
-    return [
-      {
-        id: 'fifo',
-        tag: 'MODUL 01 · ANTRIAN 3D',
-        title: 'Antrian FIFO 3D',
-        metric: `${totalWaiting} SMT`,
-        subtitle: `Giliran #1: ${firstSmt} · Kartu profil bergerak interaktif`,
-        icon: MonitorPlay,
-      },
-      {
-        id: 'rotation',
-        tag: 'MODUL 02 · ENTRANCE',
-        title: 'Rotasi Standby',
-        metric: `${activeCount} / 3 Slot`,
-        subtitle: 'Urutan L1-A → L1-B → L2-A · Floor 1 & Floor 2',
-        icon: Repeat2,
-      },
-      {
-        id: 'panel',
-        tag: 'MODUL 03 · KONTROL',
-        title: 'Panel SMT Pribadi',
-        metric: `${totalSmt} Akun`,
-        subtitle: 'Terkunci per Employee ID & PIN masing-masing user SMT',
-        icon: Lock,
-      },
-      {
-        id: 'dashboard',
-        tag: 'MODUL 04 · ANALITIK',
-        title: 'Dashboard & CR',
-        metric: `${crPercent}% CR`,
-        subtitle: `${successCount} berhasil · ${failCount} gagal · ${formatIdr(totalSales)}`,
-        icon: BarChart3,
-      },
-      {
-        id: 'insight',
-        tag: 'MODUL 05 · WEEKLY',
-        title: 'Insight Mingguan',
-        metric: '7 Hari',
-        subtitle: 'Gaya bahasa santai berdasarkan karakteristik & CR tiap SMT',
-        icon: Sparkles,
-      },
-      {
-        id: 'voice-sheets',
-        tag: 'MODUL 06 · AUDIO & DATA',
-        title: 'Voice Bandara & Sheets',
-        metric: 'A–F Live',
-        subtitle: 'Pengumuman terminal Indonesia & sync SMT_MASTER A–F',
-        icon: Volume2,
-      },
-    ];
-  }, [snapshot]);
+  const finishNow = () => {
+    if (!completedRef.current) {
+      completedRef.current = true;
+      onCompleteRef.current();
+    }
+  };
 
-  // Master 12-second timeline driver
   useEffect(() => {
-    const start = performance.now();
+    let lastTs = performance.now();
     let rafId = 0;
 
-    const step = () => {
-      const now = performance.now();
-      const elapsed = Math.min(TEASER_DURATION_MS, now - start);
-      const progress = elapsed / TEASER_DURATION_MS;
+    const tick = (now: number) => {
+      const delta = Math.min(80, now - lastTs);
+      lastTs = now;
 
-      setElapsedMs(elapsed);
-      // Exactly 1 full graceful 360-degree orbital sweep over 12 seconds
-      setOrbitAngle(progress * Math.PI * 2);
-
-      if (elapsed >= TEASER_DURATION_MS) {
-        if (!completedRef.current) {
-          completedRef.current = true;
-          onCompleteRef.current();
-        }
-        return;
+      if (!pausedRef.current && !completedRef.current) {
+        setElapsedMs((prev) => {
+          const next = Math.min(TEASER_DURATION_MS, prev + delta);
+          if (next >= TEASER_DURATION_MS && !completedRef.current) {
+            completedRef.current = true;
+            window.setTimeout(() => onCompleteRef.current(), 0);
+          }
+          return next;
+        });
       }
-      rafId = requestAnimationFrame(step);
+
+      if (!completedRef.current) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
-    rafId = requestAnimationFrame(step);
+    rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Lightweight Three.js orbital rings & ambient particle backdrop (#233A2B / #EADBBF / #FF3B1A)
-  useEffect(() => {
-    const container = mountRef.current;
-    if (!container) return;
+  const phase: 'intro' | 'reel' | 'finale' =
+    elapsedMs < INTRO_TITLE_END_MS
+      ? 'intro'
+      : elapsedMs >= FINALE_START_MS
+        ? 'finale'
+        : 'reel';
 
-    const isSoftwareGl = detectSoftwareGl();
-    const width = container.clientWidth || window.innerWidth;
-    const height = container.clientHeight || window.innerHeight;
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xeadbbf);
-    scene.fog = new THREE.FogExp2(0xeadbbf, 0.032);
-
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 80);
-    camera.position.set(0, 1.4, 11.5);
-    camera.lookAt(0, 0, 0);
-
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    container.appendChild(renderer.domElement);
-
-    const disposables: Array<{ dispose: () => void }> = [];
-
-    const ringGroup = new THREE.Group();
-    scene.add(ringGroup);
-
-    const ringSpecs = [
-      { radius: 4.1, tube: 0.025, color: 0x233a2b, opacity: 0.28, rx: Math.PI / 2.25, ry: 0.18 },
-      { radius: 5.3, tube: 0.024, color: 0xff3b1a, opacity: 0.62, rx: Math.PI / 2.05, ry: -0.22 },
-      { radius: 6.4, tube: 0.018, color: 0x233a2b, opacity: 0.16, rx: Math.PI / 1.85, ry: 0.1 },
-    ];
-
-    for (const spec of ringSpecs) {
-      const geo = new THREE.TorusGeometry(spec.radius, spec.tube, 10, 88);
-      const mat = new THREE.MeshBasicMaterial({
-        color: spec.color,
-        transparent: true,
-        opacity: spec.opacity,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.rotation.x = spec.rx;
-      mesh.rotation.y = spec.ry;
-      ringGroup.add(mesh);
-      disposables.push(geo, mat);
-    }
-
-    // Subtle floating nodes around orbital rings
-    const nodeGeo = new THREE.SphereGeometry(0.09, 12, 12);
-    const creamNodeMat = new THREE.MeshBasicMaterial({ color: 0x233a2b });
-    const vermilionNodeMat = new THREE.MeshBasicMaterial({ color: 0xff3b1a });
-    disposables.push(nodeGeo, creamNodeMat, vermilionNodeMat);
-
-    const particleCount = 120;
-    const positions = new Float32Array(particleCount * 3);
-    const colors = new Float32Array(particleCount * 3);
-    const pine = new THREE.Color(0x233a2b);
-    const vermilion = new THREE.Color(0xff3b1a);
-    const sand = new THREE.Color(0xb69e74);
-
-    for (let i = 0; i < particleCount; i++) {
-      const angle = (i / particleCount) * Math.PI * 2 * 3;
-      const dist = 3.2 + (i % 7) * 0.9;
-      positions[i * 3] = Math.cos(angle) * dist;
-      positions[i * 3 + 1] = ((i % 11) - 5) * 0.55;
-      positions[i * 3 + 2] = Math.sin(angle) * dist * 0.7;
-
-      const c = i % 5 === 0 ? vermilion : i % 3 === 0 ? pine : sand;
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
-    }
-
-    const ptGeo = new THREE.BufferGeometry();
-    ptGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    ptGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const ptMat = new THREE.PointsMaterial({
-      size: 0.09,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const particles = new THREE.Points(ptGeo, ptMat);
-    scene.add(particles);
-    disposables.push(ptGeo, ptMat);
-
-    const orbitNodes: THREE.Mesh[] = [];
-    for (let i = 0; i < 6; i++) {
-      const mesh = new THREE.Mesh(nodeGeo, i % 2 === 0 ? vermilionNodeMat : creamNodeMat);
-      scene.add(mesh);
-      orbitNodes.push(mesh);
-    }
-
-    const startTime = performance.now();
-    let frameId = 0;
-    let disposed = false;
-
-    const render = () => {
-      if (disposed) return;
-      const t = (performance.now() - startTime) / 1000;
-      const progress = Math.min(1, t / 12);
-
-      ringGroup.rotation.y = t * 0.16;
-      ringGroup.rotation.z = Math.sin(t * 0.35) * 0.06;
-      particles.rotation.y = -t * 0.09;
-
-      for (let i = 0; i < orbitNodes.length; i++) {
-        const a = progress * Math.PI * 2 + (i / orbitNodes.length) * Math.PI * 2;
-        orbitNodes[i].position.set(
-          Math.cos(a) * 5.3,
-          Math.sin(a * 2) * 0.7,
-          Math.sin(a) * 2.2,
-        );
-      }
-
-      renderer.render(scene, camera);
-
-      if (isSoftwareGl) {
-        frameId = window.setTimeout(render, 110);
-      } else {
-        frameId = requestAnimationFrame(render);
-      }
-    };
-
-    render();
-
-    const handleResize = () => {
-      if (!container || disposed) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      disposed = true;
-      window.removeEventListener('resize', handleResize);
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      for (const item of disposables) {
-        item.dispose();
-      }
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-    };
-  }, []);
+  const reelSpanMs = FINALE_START_MS - INTRO_TITLE_END_MS;
+  const slideDurationMs = reelSpanMs / Math.max(1, slides.length);
+  const activeSlideIndex = Math.min(
+    slides.length - 1,
+    Math.max(0, Math.floor((elapsedMs - INTRO_TITLE_END_MS) / slideDurationMs)),
+  );
+  const activeSlide = slides[activeSlideIndex] ?? slides[0];
+  const resolveSrc = (slide: CinemaSlide) =>
+    failedUrls[slide.photoUrl] ? slide.fallbackUrl : slide.photoUrl;
 
   const progressPct = Math.min(100, (elapsedMs / TEASER_DURATION_MS) * 100);
-  const activeIdx = Math.min(cards.length - 1, Math.floor((elapsedMs / TEASER_DURATION_MS) * cards.length));
-  const spotlightCard = cards[activeIdx];
-  const SpotlightIcon = spotlightCard.icon;
+
+  const jumpToSlide = (idx: number) => {
+    const targetMs = INTRO_TITLE_END_MS + idx * slideDurationMs + 10;
+    setElapsedMs(Math.min(FINALE_START_MS - 100, Math.max(INTRO_TITLE_END_MS, targetMs)));
+  };
 
   return (
     <div
       data-testid="showroom-intro-3d"
-      className="fixed inset-0 z-50 bg-[#EADBBF] overflow-hidden select-none flex flex-col justify-between"
+      className="fixed inset-0 z-50 bg-[#0B120E] text-[#EADBBF] overflow-hidden select-none flex flex-col justify-between"
     >
-      {/* Atmospheric Warm Cream Backdrop */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 teaser-backdrop"
-      />
-
-      {/* Three.js Orbital Rings & Particles */}
-      <div ref={mountRef} className="absolute inset-0 w-full h-full opacity-95" />
-
-      {/* Top Bar */}
-      <div className="relative z-20 flex items-center justify-between px-5 sm:px-8 py-5">
-        <div className="flex items-center gap-3">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#FF3B1A] shadow-[0_0_12px_rgba(255,59,26,0.55)]" />
-          <div className="text-xs font-mono-tabular font-bold tracking-[0.2em] text-[#233A2B] uppercase">
-            Informa Cilegon Center Mall · Recap Teaser 12s
-          </div>
-        </div>
-
-        <Button3D
-          variant="navy"
-          size="sm"
-          onClick={() => {
-            if (!completedRef.current) {
-              completedRef.current = true;
-              onComplete();
+      {/* Blurred Ambient Cinema Backdrop */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+        <AnimatePresence mode="sync">
+          <motion.img
+            key={`bg-${activeSlide.employeeId}-${phase}`}
+            src={resolveSrc(activeSlide)}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={() =>
+              setFailedUrls((prev) =>
+                prev[activeSlide.photoUrl] ? prev : { ...prev, [activeSlide.photoUrl]: true },
+              )
             }
+            initial={{ opacity: 0 }}
+            animate={{ opacity: phase === 'intro' ? 0.22 : 0.34 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.7 }}
+            className="absolute inset-0 w-full h-full object-cover object-top scale-110 blur-2xl"
+          />
+        </AnimatePresence>
+        <div className="cinema-vignette absolute inset-0" />
+        <div
+          className="absolute -bottom-32 -left-24 w-[420px] h-[420px] rounded-full opacity-25"
+          style={{
+            background: 'radial-gradient(circle, rgba(255,59,26,0.55) 0%, transparent 70%)',
           }}
-          icon={<ArrowRight className="w-3.5 h-3.5" />}
-          aria-label="Skip Teaser"
-        >
-          Lewati Teaser
-        </Button3D>
+        />
       </div>
 
-      {/* Center Orbit Stage */}
-      <div className="relative z-10 flex-1 flex items-center justify-center px-4 overflow-hidden">
-        {/* Core Title Hub */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.92 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.5 }}
-          className="relative z-40 text-center max-w-sm px-6 py-5 rounded-3xl bg-[#233A2B]/92 border border-[#EADBBF]/35 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.72)] backdrop-blur-md"
-        >
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-tabular font-bold tracking-[0.2em] text-[#FF3B1A] uppercase mb-1.5">
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>BUDDY QUEUE RECAP</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-extrabold tracking-tight text-[#EADBBF]">
-            SMARTER QUEUE.
-          </h1>
-          <p className="text-xs sm:text-sm font-semibold tracking-[0.16em] text-[#FF3B1A] mt-0.5 uppercase">
-            {spotlightCard.title}
-          </p>
+      {/* Top Cinema Letterbox Bar */}
+      <div className="relative z-30 h-14 sm:h-16 px-4 sm:px-8 bg-[#070B08]/92 border-b border-[#EADBBF]/12 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[#FF3B1A] shrink-0" />
+          <span className="text-[11px] sm:text-xs font-mono-tabular font-bold tracking-[0.22em] text-[#EADBBF]/90 uppercase truncate">
+            Informa Cilegon Center Mall · SMT Feature
+          </span>
+        </div>
 
-          {/* Compact mobile spotlight read-out */}
-          <div className="sm:hidden mt-3 pt-3 border-t border-[#EADBBF]/15 text-left">
-            <div className="flex items-center justify-between text-xs text-[#EADBBF]">
-              <span className="inline-flex items-center gap-1.5 font-semibold">
-                <SpotlightIcon className="w-3.5 h-3.5 text-[#FF3B1A]" />
-                {spotlightCard.tag}
-              </span>
-              <span className="font-mono-tabular font-bold text-[#FF3B1A]">
-                {spotlightCard.metric}
-              </span>
-            </div>
-            <p className="text-[11px] text-[#EADBBF]/75 mt-1">{spotlightCard.subtitle}</p>
-          </div>
-        </motion.div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setPaused((v) => !v)}
+            aria-label={paused ? 'Lanjutkan Teaser' : 'Jeda Teaser'}
+            className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-[#EADBBF]/25 text-[#EADBBF]/85 hover:text-[#EADBBF] hover:border-[#FF3B1A] transition-colors cursor-pointer"
+          >
+            {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={finishNow}
+            aria-label="Skip Teaser"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FF3B1A] hover:bg-[#e53214] text-white text-xs font-bold tracking-wide transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <span>Lewati Teaser</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
 
-        {/* 6 Orbiting Floating Tool Recap Cards (desktop / tablet orbital ellipse) */}
-        <div className="hidden sm:block pointer-events-none absolute inset-0">
-          {cards.map((card, idx) => {
-            const Icon = card.icon;
-            const angle = orbitAngle + (idx / cards.length) * Math.PI * 2;
-            const rxPct = 34;
-            const ryPct = 31;
-            const xPct = Math.max(15, Math.min(85, 50 + Math.cos(angle) * rxPct));
-            const yPct = Math.max(16, Math.min(84, 50 + Math.sin(angle) * ryPct));
-            // Depth factor: front when sin(angle) is near +1
-            const depth = (Math.sin(angle) + 1) / 2;
-            const scale = 0.84 + depth * 0.18;
-            const opacity = 0.72 + depth * 0.28;
-            const isSpotlight = idx === activeIdx;
-
-            return (
-              <div
-                key={card.id}
-                className="absolute w-52 -translate-x-1/2 -translate-y-1/2 transition-colors duration-200"
-                style={{
-                  left: `${xPct}%`,
-                  top: `${yPct}%`,
-                  transform: `translate(-50%, -50%) scale(${scale})`,
-                  opacity,
-                  zIndex: isSpotlight ? 32 : Math.round(depth * 18) + 1,
-                }}
-              >
-                <div
-                  className={`rounded-2xl p-3.5 backdrop-blur-md shadow-xl border ${
-                    isSpotlight
-                      ? 'bg-[#233A2B] border-[#FF3B1A] shadow-[0_18px_40px_-10px_rgba(255,59,26,0.38)]'
-                      : 'bg-[#FAF4E9]/95 border-[#233A2B]/18'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-[10px] font-mono-tabular font-bold tracking-wider uppercase truncate ${
-                        isSpotlight ? 'text-[#EADBBF]/90' : 'text-[#233A2B]/75'
-                      }`}
-                    >
-                      <Icon className={`w-3.5 h-3.5 shrink-0 ${isSpotlight ? 'text-[#FF3B1A]' : 'text-[#233A2B]'}`} />
-                      <span className="truncate">{card.tag}</span>
-                    </span>
+      {/* Center Dramatic Stage */}
+      <div className="relative z-20 flex-1 flex items-center justify-center px-5 sm:px-10 py-6 overflow-hidden">
+        <AnimatePresence mode="wait">
+          {phase === 'intro' ? (
+            <motion.div
+              key="cinema-intro-title"
+              initial={{ opacity: 0, y: prefersReducedMotion ? 0 : 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: prefersReducedMotion ? 0 : -14 }}
+              transition={{ duration: 0.55, ease: 'easeOut' }}
+              className="text-center max-w-2xl space-y-5"
+            >
+              <div className="text-[11px] sm:text-xs font-mono-tabular font-bold tracking-[0.38em] text-[#FF3B1A] uppercase">
+                Sales Marketing Team Showcase
+              </div>
+              <h1 className="text-4xl sm:text-6xl md:text-7xl font-display font-extrabold tracking-tight text-[#EADBBF] leading-[0.95]">
+                BUDDY QUEUE
+              </h1>
+              <div className="w-20 h-[2px] bg-[#FF3B1A] mx-auto" />
+              <p className="text-xs sm:text-sm tracking-[0.26em] uppercase text-[#EADBBF]/75 font-medium">
+                Disiplin Rotasi · Presisi Pelayanan · Informa Cilegon
+              </p>
+            </motion.div>
+          ) : phase === 'reel' ? (
+            <motion.div
+              key={`cinema-slide-${activeSlide.employeeId}`}
+              initial={{ opacity: 0, x: prefersReducedMotion ? 0 : 22 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: prefersReducedMotion ? 0 : -22 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-10 items-center"
+            >
+              {/* Dramatic Portrait Frame */}
+              <div className="md:col-span-6 flex justify-center md:justify-end">
+                <div className="relative w-full max-w-[290px] sm:max-w-[340px] md:max-w-[390px] aspect-[3/4] max-h-[54vh] md:max-h-[62vh] overflow-hidden rounded-2xl border border-[#EADBBF]/25 shadow-[0_32px_70px_-15px_rgba(0,0,0,0.85)] bg-[#142019]">
+                  <motion.img
+                    key={`img-${activeSlide.employeeId}`}
+                    src={resolveSrc(activeSlide)}
+                    alt={`Potret ${activeSlide.smtName}`}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setFailedUrls((prev) =>
+                        prev[activeSlide.photoUrl]
+                          ? prev
+                          : { ...prev, [activeSlide.photoUrl]: true },
+                      )
+                    }
+                    initial={{ scale: prefersReducedMotion ? 1 : 1.0 }}
+                    animate={{ scale: prefersReducedMotion ? 1 : 1.08 }}
+                    transition={{ duration: Math.max(1.8, slideDurationMs / 1000 + 0.6), ease: 'linear' }}
+                    className="w-full h-full object-cover object-top"
+                  />
+                  {/* Bottom film shadow inside portrait frame */}
+                  <div
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3"
+                    style={{
+                      background:
+                        'linear-gradient(to top, rgba(11,18,14,0.88) 0%, rgba(11,18,14,0) 100%)',
+                    }}
+                  />
+                  <div className="absolute top-3.5 left-3.5 text-[11px] font-mono-tabular font-bold tracking-[0.2em] text-[#EADBBF] bg-[#0B120E]/70 px-2.5 py-1 rounded-md border border-[#EADBBF]/20">
+                    {activeSlide.employeeId}
                   </div>
-                  <div className="text-lg font-mono-tabular font-extrabold text-[#FF3B1A]">
-                    {card.metric}
+                  <div className="md:hidden absolute bottom-3.5 left-3.5 right-3.5">
+                    <div className="text-[10px] font-mono-tabular font-bold tracking-[0.22em] text-[#FF3B1A] uppercase">
+                      {String(activeSlideIndex + 1).padStart(2, '0')} /{' '}
+                      {String(slides.length).padStart(2, '0')} · {activeSlide.role}
+                    </div>
+                    <div className="text-xl font-display font-extrabold text-[#EADBBF] tracking-tight truncate">
+                      {activeSlide.smtName}
+                    </div>
                   </div>
-                  <div className={`text-sm font-bold mt-0.5 ${isSpotlight ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
-                    {card.title}
-                  </div>
-                  <p className={`text-[11px] mt-1 leading-snug ${isSpotlight ? 'text-[#EADBBF]/80' : 'text-[#233A2B]/75'}`}>
-                    {card.subtitle}
-                  </p>
                 </div>
               </div>
-            );
-          })}
-        </div>
+
+              {/* Dramatic Editorial Credits Column */}
+              <div className="md:col-span-6 text-center md:text-left space-y-4">
+                <div className="hidden md:flex items-center gap-3">
+                  <span className="text-4xl lg:text-5xl font-mono-tabular font-extrabold text-[#FF3B1A] leading-none">
+                    {String(activeSlideIndex + 1).padStart(2, '0')}
+                  </span>
+                  <span className="h-[1px] w-10 bg-[#EADBBF]/40" />
+                  <span className="text-xs font-mono-tabular tracking-[0.26em] text-[#EADBBF]/65 uppercase">
+                    OF {String(slides.length).padStart(2, '0')}
+                  </span>
+                </div>
+
+                <div>
+                  <p className="hidden md:block text-xs font-mono-tabular font-bold tracking-[0.28em] text-[#FF3B1A] uppercase mb-2">
+                    {activeSlide.role}
+                  </p>
+                  <h2 className="hidden md:block text-4xl lg:text-5xl font-display font-extrabold text-[#EADBBF] tracking-tight leading-[1.05]">
+                    {activeSlide.smtName}
+                  </h2>
+                </div>
+
+                <div className="w-12 h-[2px] bg-[#FF3B1A] mx-auto md:mx-0" />
+
+                <p className="text-sm sm:text-base text-[#EADBBF]/80 font-medium tracking-wide">
+                  {activeSlide.specialty}
+                </p>
+
+                <p className="text-[11px] font-mono-tabular tracking-[0.2em] uppercase text-[#EADBBF]/50">
+                  Informa Cilegon · Siap Melayani Customer
+                </p>
+              </div>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="cinema-finale"
+              initial={{ opacity: 0, scale: prefersReducedMotion ? 1 : 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.5 }}
+              className="w-full max-w-5xl text-center space-y-6"
+            >
+              <div className="flex items-center justify-center gap-2 sm:gap-3 overflow-hidden px-2">
+                {slides.slice(0, 6).map((s) => (
+                  <div
+                    key={`fin-${s.employeeId}`}
+                    className="w-12 h-16 sm:w-20 sm:h-28 md:w-24 md:h-32 rounded-xl overflow-hidden border border-[#EADBBF]/25 shadow-xl shrink-0"
+                  >
+                    <img
+                      src={resolveSrc(s)}
+                      alt={s.smtName}
+                      referrerPolicy="no-referrer"
+                      onError={() =>
+                        setFailedUrls((prev) =>
+                          prev[s.photoUrl] ? prev : { ...prev, [s.photoUrl]: true },
+                        )
+                      }
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2">
+                <div className="text-[11px] font-mono-tabular font-bold tracking-[0.34em] text-[#FF3B1A] uppercase">
+                  {slides.length} Sales Marketing Team
+                </div>
+                <h2 className="text-3xl sm:text-5xl font-display font-extrabold tracking-tight text-[#EADBBF]">
+                  READY TO SERVE.
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={finishNow}
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#EADBBF] text-[#0B120E] hover:bg-white text-xs sm:text-sm font-bold tracking-wide transition-colors cursor-pointer"
+              >
+                <span>Masuk Display Antrian</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
-      {/* Bottom 12-Second Timeline Progress Bar */}
-      <div className="relative z-20 px-5 sm:px-8 pb-6 pt-3">
-        <div className="max-w-3xl mx-auto space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-mono-tabular text-[#233A2B]/80">
-            <span className="font-bold text-[#233A2B]">
-              {activeIdx + 1} / {cards.length} · {spotlightCard.title}
+      {/* Bottom Cinema Letterbox Scrubber Bar */}
+      <div className="relative z-30 px-4 sm:px-8 py-4 bg-[#070B08]/92 border-t border-[#EADBBF]/12">
+        <div className="max-w-5xl mx-auto space-y-2.5">
+          <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#EADBBF]/75">
+            <span className="truncate font-semibold text-[#EADBBF]">
+              {phase === 'intro'
+                ? 'Opening Credits'
+                : phase === 'finale'
+                  ? 'Ensemble · Informa Cilegon'
+                  : `${String(activeSlideIndex + 1).padStart(2, '0')} / ${String(slides.length).padStart(2, '0')} · ${activeSlide.smtName}`}
             </span>
-            <span className="font-semibold">
-              {formatSecondsMMSS(elapsedMs)} / 00:12
-            </span>
+            <span className="shrink-0">{formatSecondsMMSS(elapsedMs)} / 00:12</span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-[#233A2B]/15 overflow-hidden">
+
+          <div className="h-[2px] w-full bg-[#EADBBF]/15 overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#FF3B1A]"
+              className="h-full bg-[#FF3B1A]"
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <div className="flex items-center justify-between gap-1.5 pt-0.5">
-            {cards.map((c, idx) => (
-              <div
-                key={c.id}
-                className={`h-1 flex-1 rounded-full transition-colors ${
-                  idx <= activeIdx ? 'bg-[#233A2B]' : 'bg-[#233A2B]/18'
-                }`}
-              />
-            ))}
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {slides.map((s, idx) => {
+                const isCurrent = phase === 'reel' && idx === activeSlideIndex;
+                return (
+                  <button
+                    key={`dot-${s.employeeId}`}
+                    type="button"
+                    onClick={() => jumpToSlide(idx)}
+                    aria-label={`Lihat potret ${s.smtName}`}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      isCurrent
+                        ? 'w-7 bg-[#FF3B1A]'
+                        : 'w-2 bg-[#EADBBF]/30 hover:bg-[#EADBBF]/60'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+            <span className="hidden sm:inline text-[10px] font-mono-tabular tracking-[0.2em] text-[#EADBBF]/45 uppercase">
+              L1-A · L1-B · L2-A
+            </span>
           </div>
         </div>
       </div>

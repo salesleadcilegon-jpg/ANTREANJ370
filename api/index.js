@@ -5672,6 +5672,7 @@ Path:ssml\r
 });
 
 // src/server/app.ts
+import crypto3 from "node:crypto";
 import fs2 from "node:fs/promises";
 import path2 from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5837,6 +5838,10 @@ var DEFAULT_STANDBY_SLOTS = [
     active: true
   }
 ];
+var DEFAULT_REMINDER_ACCOUNT = {
+  storeName: "INFORMA CILEGON",
+  whatsappNumber: "62817110174"
+};
 var DEFAULT_SMT_MASTER = [
   {
     employeeId: "SMT-101",
@@ -5911,10 +5916,11 @@ function makeId(prefix, seq, now) {
 function cloneDb(db) {
   return JSON.parse(JSON.stringify(db));
 }
-function createInitialDatabase(now = /* @__PURE__ */ new Date()) {
+function createInitialDatabase(now = /* @__PURE__ */ new Date(), options) {
   const wib = getWibParts(now);
+  const seedQueue = Boolean(options?.seedQueue);
   const activeSmts = DEFAULT_SMT_MASTER.filter((s) => s.activeStatus === "ACTIVE");
-  const dailyQueue = activeSmts.map((smt, idx) => ({
+  const dailyQueue = seedQueue ? activeSmts.map((smt, idx) => ({
     queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, "0")}`,
     date: wib.date,
     employeeId: smt.employeeId,
@@ -5923,7 +5929,7 @@ function createInitialDatabase(now = /* @__PURE__ */ new Date()) {
     queueStatus: "WAITING",
     createdAt: wib.isoWib,
     updatedAt: wib.isoWib
-  }));
+  })) : [];
   const firstSmt = dailyQueue[0];
   const initialAnnouncement = firstSmt ? [
     {
@@ -5953,6 +5959,9 @@ function createInitialDatabase(now = /* @__PURE__ */ new Date()) {
       slots: cloneDbSlots(DEFAULT_STANDBY_SLOTS)
     },
     smtMaster: JSON.parse(JSON.stringify(DEFAULT_SMT_MASTER)),
+    reminderAccount: { ...DEFAULT_REMINDER_ACCOUNT },
+    reminderLogs: [],
+    smtSalesMtd: [],
     dailyQueue,
     buddySessions: [],
     transactions: [],
@@ -6055,6 +6064,9 @@ function buildDailyReportForDate(db, date, closingTimestamp, finalStatus) {
   const noTxSessions = completedSessions.filter((s) => s.transactionStatus === "NO_TRANSACTION");
   const dayTxs = db.transactions.filter((t) => t.date === date);
   const totalSales = dayTxs.reduce((sum, t) => sum + t.transactionValue, 0);
+  const totalFpro = successSessions.reduce((sum, s) => sum + (s.fproCount ?? 0), 0);
+  const totalComser = successSessions.reduce((sum, s) => sum + (s.comserValue ?? 0), 0);
+  const totalPendingValue = noTxSessions.reduce((sum, s) => sum + (s.pendingValue ?? 0), 0);
   const avgDuration = completedSessions.length > 0 ? Math.round(
     completedSessions.reduce((sum, s) => sum + s.durationSeconds, 0) / completedSessions.length
   ) : 0;
@@ -6069,6 +6081,9 @@ function buildDailyReportForDate(db, date, closingTimestamp, finalStatus) {
     noTransactions: noTxSessions.length,
     unfinishedSessions: unfinishedSessions.length,
     totalSales,
+    totalFpro,
+    totalComser,
+    totalPendingValue,
     averageDurationSeconds: avgDuration,
     closingTime: closingTimestamp,
     reportStatus: finalStatus
@@ -6121,33 +6136,18 @@ function evaluateClosingAndRollover(inputDb, now = /* @__PURE__ */ new Date(), a
         q.updatedAt = wib.isoWib;
       }
     }
-    const activeSmts = db.smtMaster.filter((s) => s.activeStatus === "ACTIVE");
-    const newEntries = activeSmts.map((smt, idx) => ({
-      queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, "0")}`,
-      date: wib.date,
-      employeeId: smt.employeeId,
-      smtName: smt.smtName,
-      queueNumber: idx + 1,
-      queueStatus: "WAITING",
-      createdAt: wib.isoWib,
-      updatedAt: wib.isoWib
-    }));
-    db.dailyQueue.push(...newEntries);
-    db.nextQueueSequence = newEntries.length + 1;
+    db.nextQueueSequence = 1;
     db.settings.operationalDate = wib.date;
     db.settings.nextDispatchIndex = 0;
     db.settings.systemStatus = "OPEN";
     db.settings.reportStatus = "IN_PROGRESS";
     db.settings.lastClosingTimestamp = null;
-    if (newEntries[0]) {
-      createPromotionAnnouncement(db, newEntries[0], now);
-    }
     appendAudit(
       db,
       actor,
       "DAILY_ROLLOVER_NEW_DAY",
       prevDate,
-      `${wib.date} (Rotation reset to L1-A, ${newEntries.length} SMT queued)`,
+      `${wib.date} (Rotation reset to L1-A, queue starts empty awaiting GPS+OTP login)`,
       now
     );
     db.stateVersion += 1;
@@ -6246,13 +6246,28 @@ function startBuddySession(inputDb, params) {
       error: "Tidak ada SMT yang menunggu di antrian."
     };
   }
+  let targetEntry = firstEligible;
+  let isOverride = false;
   if (firstEligible.employeeId !== params.employeeId) {
-    return {
-      ok: false,
-      db,
-      code: "NOT_FIRST_IN_QUEUE",
-      error: `Sesuai aturan FIFO, giliran pertama saat ini adalah ${firstEligible.smtName} (#${firstEligible.queueNumber}).`
-    };
+    if (!params.allowAdminOverride) {
+      return {
+        ok: false,
+        db,
+        code: "NOT_FIRST_IN_QUEUE",
+        error: `Sesuai aturan FIFO, giliran pertama saat ini adalah ${firstEligible.smtName} (#${firstEligible.queueNumber}).`
+      };
+    }
+    const found = waiting.find((w) => w.employeeId === params.employeeId);
+    if (!found) {
+      return {
+        ok: false,
+        db,
+        code: "NOT_IN_QUEUE",
+        error: "SMT tidak ditemukan dalam daftar antrian WAITING hari ini."
+      };
+    }
+    targetEntry = found;
+    isOverride = true;
   }
   const assignment = selectNextAvailableSlot(db);
   if (!assignment) {
@@ -6264,13 +6279,13 @@ function startBuddySession(inputDb, params) {
     };
   }
   const prevDispatchIdx = db.settings.nextDispatchIndex;
-  firstEligible.queueStatus = "BUDDY";
-  firstEligible.updatedAt = wib.isoWib;
+  targetEntry.queueStatus = "BUDDY";
+  targetEntry.updatedAt = wib.isoWib;
   const session = {
     sessionId: makeId("SES", db.buddySessions.length + 1, now),
     date: db.settings.operationalDate,
-    employeeId: firstEligible.employeeId,
-    smtName: firstEligible.smtName,
+    employeeId: targetEntry.employeeId,
+    smtName: targetEntry.smtName,
     entrance: assignment.slot.entranceName,
     standbySlot: assignment.slot.slotCode,
     startTime: wib.isoWib,
@@ -6278,23 +6293,29 @@ function startBuddySession(inputDb, params) {
     durationSeconds: 0,
     sessionStatus: "ACTIVE",
     transactionStatus: "PENDING",
-    transactionValue: 0
+    transactionValue: 0,
+    fproCount: 0,
+    comserValue: 0,
+    pendingValue: 0
   };
   db.buddySessions.unshift(session);
   db.settings.nextDispatchIndex = assignment.nextIndex;
   const updatedWaiting = getWaitingQueue(db);
-  createPromotionAnnouncement(db, updatedWaiting[0], now);
+  const nextWaitingSmt = updatedWaiting[0];
+  const nextSlotPreview = selectNextAvailableSlot(db);
+  const nextTargetSlot = nextSlotPreview?.slot ?? db.settings.slots[db.settings.nextDispatchIndex % 3] ?? DEFAULT_STANDBY_SLOTS[0];
+  createPromotionAnnouncement(db, nextWaitingSmt, now);
   recordOpId(db, params.opId);
   appendAudit(
     db,
     params.actor,
-    "START_BUDDY_SESSION",
-    `Queue#${firstEligible.queueNumber}, nextIdx=${prevDispatchIdx}`,
-    `Slot=${assignment.slot.slotCode}, Session=${session.sessionId}, nextIdx=${assignment.nextIndex}`,
+    isOverride ? "ADMIN_OVERRIDE_START_BUDDY" : "START_BUDDY_SESSION",
+    `Queue#${targetEntry.queueNumber}, nextIdx=${prevDispatchIdx}`,
+    `Slot=${assignment.slot.slotCode}, Session=${session.sessionId}, nextIdx=${assignment.nextIndex}${isOverride ? " (ADMIN_OVERRIDE)" : ""}`,
     now
   );
   db.stateVersion += 1;
-  return { ok: true, db, data: session };
+  return { ok: true, db, data: session, nextWaitingSmt, nextTargetSlot };
 }
 function completeBuddySession(inputDb, params) {
   const now = params.now ?? /* @__PURE__ */ new Date();
@@ -6326,12 +6347,24 @@ function completeBuddySession(inputDb, params) {
     };
   }
   const txVal = Number(params.transactionValue ?? 0);
+  const fproCount = Math.max(0, Math.round(Number(params.fproCount ?? 0) || 0));
+  const comserValue = Math.max(0, Math.round(Number(params.comserValue ?? 0) || 0));
+  const pendingValue = Math.max(0, Math.round(Number(params.pendingValue ?? 0) || 0));
+  const pendingReason = String(params.pendingReason ?? "").trim();
   if (params.outcome === "SUCCESS" && (!Number.isFinite(txVal) || txVal <= 0)) {
     return {
       ok: false,
       db,
       code: "INVALID_TRANSACTION_AMOUNT",
-      error: "Nominal transaksi harus lebih besar dari Rp 0 untuk Transaksi Berhasil."
+      error: "Value transaksi harus lebih besar dari Rp 0 untuk Transaksi Berhasil."
+    };
+  }
+  if (params.outcome === "NO_TRANSACTION" && !pendingReason) {
+    return {
+      ok: false,
+      db,
+      code: "MISSING_PENDING_REASON",
+      error: "Reason / alasan wajib diisi untuk status Pending / Tidak Transaksi."
     };
   }
   const startMs = Date.parse(session.startTime);
@@ -6341,7 +6374,20 @@ function completeBuddySession(inputDb, params) {
   session.durationSeconds = durationSeconds;
   session.sessionStatus = "COMPLETED";
   session.transactionStatus = params.outcome;
-  session.transactionValue = params.outcome === "SUCCESS" ? Math.round(txVal) : 0;
+  if (params.outcome === "SUCCESS") {
+    session.transactionValue = Math.round(txVal);
+    session.fproCount = fproCount;
+    session.comserValue = comserValue;
+    session.pendingValue = 0;
+    session.pendingReason = void 0;
+  } else {
+    session.transactionValue = 0;
+    session.fproCount = 0;
+    session.comserValue = 0;
+    session.pendingValue = pendingValue;
+    session.pendingReason = pendingReason;
+    session.notes = pendingReason;
+  }
   let createdTx;
   if (params.outcome === "SUCCESS") {
     const alreadyHasTx = db.transactions.some((t) => t.sessionId === session.sessionId);
@@ -6353,6 +6399,8 @@ function completeBuddySession(inputDb, params) {
         employeeId: session.employeeId,
         smtName: session.smtName,
         transactionValue: session.transactionValue,
+        fproCount: session.fproCount,
+        comserValue: session.comserValue,
         transactionTime: wib.isoWib,
         entrance: session.entrance,
         standbySlot: session.standbySlot
@@ -6393,7 +6441,7 @@ function completeBuddySession(inputDb, params) {
     params.actor,
     params.outcome === "SUCCESS" ? "COMPLETE_BUDDY_SALE" : "COMPLETE_BUDDY_NO_SALE",
     `Session=${session.sessionId} ACTIVE`,
-    `Status=COMPLETED, Outcome=${params.outcome}, Value=${session.transactionValue}, Duration=${durationSeconds}s`,
+    params.outcome === "SUCCESS" ? `Status=COMPLETED, Outcome=SUCCESS, Value=${session.transactionValue}, Fpro=${fproCount}, Comser=${comserValue}, Duration=${durationSeconds}s` : `Status=COMPLETED, Outcome=NO_TRANSACTION, PendingValue=${pendingValue}, Reason=${pendingReason}, Duration=${durationSeconds}s`,
     now
   );
   const evaluated = evaluateClosingAndRollover(db, now, params.actor);
@@ -6587,7 +6635,10 @@ function moveQueueEntry(inputDb, params) {
 
 // src/utils/photoUrl.ts
 function normalizePhotoUrl(rawUrl) {
-  const url = (rawUrl ?? "").trim();
+  const url = (rawUrl ?? "").trim().replace(
+    /lh3\.googleusercontent\.comd\//i,
+    "lh3.googleusercontent.com/d/"
+  );
   if (!url) return "";
   const fileMatch = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
   if (fileMatch?.[1]) {
@@ -6609,6 +6660,53 @@ function extractSpreadsheetId(input) {
   if (match2?.[1]) return match2[1];
   if (/^[a-zA-Z0-9-_]{20,}$/.test(trimmed)) return trimmed;
   return "";
+}
+
+// src/utils/whatsapp.ts
+function normalizeWhatsappNumber(raw) {
+  const digits = String(raw ?? "").replace(/[^\d]/g, "");
+  if (!digits) return "";
+  let normalized = digits;
+  if (normalized.startsWith("0")) {
+    normalized = `62${normalized.slice(1)}`;
+  } else if (normalized.startsWith("8")) {
+    normalized = `62${normalized}`;
+  }
+  if (normalized.length < 9 || normalized.length > 16) return "";
+  return normalized;
+}
+function maskWhatsappNumber(raw) {
+  const num = normalizeWhatsappNumber(raw);
+  if (!num) return "Belum terdaftar";
+  if (num.length <= 7) return num;
+  return `${num.slice(0, 5)}****${num.slice(-3)}`;
+}
+function buildWaMeLink(phoneRaw, message) {
+  const phone = normalizeWhatsappNumber(phoneRaw);
+  if (!phone) return "";
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+}
+function formatOtpMessage(params) {
+  const exp = params.expiresMinutes ?? 5;
+  return [
+    `*KODE LOGIN BUDDY QUEUE \u2014 ${params.storeName.toUpperCase()}*`,
+    `Halo ${params.smtName} (${params.employeeId}),`,
+    "",
+    `Kode akses login & absen GPS Anda: *${params.otpCode}*`,
+    `Berlaku selama ${exp} menit. Jangan bagikan kode ini kepada orang lain.`
+  ].join("\n");
+}
+function formatNextQueueReminderMessage(params) {
+  const triggerLine = params.previousSmtName ? `${params.previousSmtName} baru saja menekan tombol *BUDDY*.` : "Urutan antrian Anda kini berada di posisi pertama.";
+  return [
+    `*REMINDER ANTRIAN BUDDY \u2014 ${params.storeName.toUpperCase()}*`,
+    `Halo ${params.nextSmtName} (${params.nextEmployeeId}),`,
+    "",
+    triggerLine,
+    `Sekarang *GILIRAN #1* adalah Anda. Silakan segera bersiap di *${params.standbySlot}* (${params.entranceName}) untuk menyambut customer berikutnya.`,
+    "",
+    "Semangat closing hari ini!"
+  ].join("\n");
 }
 
 // src/server/auth.ts
@@ -6712,6 +6810,157 @@ function authenticateRoles(req, res, ...allowedRoles) {
 import crypto2 from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+
+// src/utils/smtSales.ts
+function parseLocaleNumber(raw) {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? raw : 0;
+  }
+  const str = String(raw ?? "").trim();
+  if (!str) return 0;
+  const isNegative = str.startsWith("-") || /^\(.*\)$/.test(str);
+  const cleaned = str.replace(/[^\d.,]/g, "");
+  if (!cleaned) return 0;
+  let normalized = cleaned;
+  if (cleaned.includes(",") && cleaned.includes(".")) {
+    if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+      normalized = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (cleaned.includes(",")) {
+    const parts = cleaned.split(",");
+    if (parts.length === 2 && parts[1].length <= 2) {
+      normalized = `${parts[0]}.${parts[1]}`;
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (cleaned.includes(".")) {
+    const parts = cleaned.split(".");
+    if (parts.length > 2 || parts.length === 2 && parts[1].length === 3) {
+      normalized = cleaned.replace(/\./g, "");
+    }
+  }
+  const num = Number(normalized);
+  if (!Number.isFinite(num)) return 0;
+  return isNegative ? -Math.abs(num) : num;
+}
+function parseReminderAccountRows(rows, fallback = { storeName: "INFORMA CILEGON", whatsappNumber: "62817110174" }) {
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i] ?? [];
+    const colA = (row[0] ?? "").trim();
+    const colB = (row[1] ?? "").trim();
+    if (!colA && !colB) continue;
+    if (i === 0 && /store|toko|akun/i.test(colA) && /wa|whatsapp|no|hp|phone/i.test(colB)) {
+      continue;
+    }
+    const normalizedWa = normalizeWhatsappNumber(colB);
+    if (colA || normalizedWa) {
+      return {
+        storeName: colA || fallback.storeName,
+        whatsappNumber: normalizedWa || fallback.whatsappNumber
+      };
+    }
+  }
+  return fallback;
+}
+function parseSmtSalesRows(rows) {
+  if (!rows || rows.length === 0) return [];
+  const byEmpId = /* @__PURE__ */ new Map();
+  const deptMap = /* @__PURE__ */ new Map();
+  let globalTargetMtd = 0;
+  let latestDate = "";
+  const normalizeEmpId = (raw) => {
+    const trimmed = String(raw ?? "").trim().toUpperCase();
+    if (!trimmed || /^(nik|id|employee(?:[_\s]?id)?|emp(?:[_\s]?id)?|nama|name|dept|noname|default|0)$/i.test(trimmed)) return "";
+    return trimmed.replace(/\.0+$/, "");
+  };
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] ?? [];
+    const colI = r[8];
+    if (i === 0) {
+      const refTarget = parseLocaleNumber(colI);
+      if (refTarget > 0) globalTargetMtd = Math.round(refTarget);
+    }
+    const colJ = (r[9] ?? "").trim();
+    if (colJ && /\d/.test(colJ) && !latestDate) {
+      latestDate = colJ;
+    }
+    const sumEmpId = normalizeEmpId(r[0]);
+    const sumName = (r[1] ?? "").trim();
+    if (sumEmpId && sumName && !/^nama$/i.test(sumName)) {
+      const target = Math.round(parseLocaleNumber(r[2])) || globalTargetMtd;
+      const actual = Math.round(parseLocaleNumber(r[3]));
+      const gapRaw = r[4] !== void 0 && String(r[4]).trim() !== "" ? parseLocaleNumber(r[4]) : actual - target;
+      const achRaw = r[5] !== void 0 && String(r[5]).trim() !== "" ? parseLocaleNumber(r[5]) : target > 0 ? actual / target * 100 : 0;
+      const category = (r[6] ?? "").trim().toUpperCase() || "AVERAGE";
+      byEmpId.set(sumEmpId, {
+        employeeId: sumEmpId,
+        smtName: sumName,
+        targetMtd: target,
+        actualMtd: actual,
+        gap: Math.round(gapRaw),
+        achievementPercent: Number(achRaw.toFixed(2)),
+        category,
+        updatedDate: colJ || latestDate,
+        deptBreakdown: []
+      });
+    }
+    const rawEmpId = normalizeEmpId(r[10]);
+    const rawSales = Math.round(parseLocaleNumber(r[11]));
+    if (rawEmpId && (rawSales > 0 || !byEmpId.has(rawEmpId))) {
+      const existing = byEmpId.get(rawEmpId);
+      if (existing) {
+        if (existing.actualMtd === 0 && rawSales > 0) {
+          existing.actualMtd = rawSales;
+          existing.gap = existing.actualMtd - existing.targetMtd;
+          existing.achievementPercent = existing.targetMtd > 0 ? Number((existing.actualMtd / existing.targetMtd * 100).toFixed(2)) : 0;
+        }
+      } else {
+        const target = globalTargetMtd;
+        byEmpId.set(rawEmpId, {
+          employeeId: rawEmpId,
+          smtName: rawEmpId,
+          targetMtd: target,
+          actualMtd: rawSales,
+          gap: rawSales - target,
+          achievementPercent: target > 0 ? Number((rawSales / target * 100).toFixed(2)) : 0,
+          category: "AVERAGE",
+          updatedDate: colJ || latestDate,
+          deptBreakdown: []
+        });
+      }
+    }
+    const deptEmpId = normalizeEmpId(r[16]);
+    const deptEmpName = (r[17] ?? "").trim();
+    const deptCode = (r[18] ?? "").trim().toUpperCase();
+    const deptSales = Math.round(parseLocaleNumber(r[19]));
+    if (deptEmpId && deptCode && !/^(dept|noname|default)$/i.test(deptCode)) {
+      let inner = deptMap.get(deptEmpId);
+      if (!inner) {
+        inner = /* @__PURE__ */ new Map();
+        deptMap.set(deptEmpId, inner);
+      }
+      inner.set(deptCode, (inner.get(deptCode) ?? 0) + deptSales);
+      const rec = byEmpId.get(deptEmpId);
+      if (rec && rec.smtName === deptEmpId && deptEmpName && !/^(noname|default)$/i.test(deptEmpName)) {
+        rec.smtName = deptEmpName;
+      }
+    }
+  }
+  const results = Array.from(byEmpId.values()).map((rec) => {
+    const inner = deptMap.get(rec.employeeId);
+    const deptBreakdown = inner ? Array.from(inner.entries()).map(([dept, sales]) => ({ dept, sales })).sort((a, b) => b.sales - a.sales) : [];
+    return {
+      ...rec,
+      updatedDate: rec.updatedDate || latestDate,
+      deptBreakdown
+    };
+  });
+  return results.sort((a, b) => b.actualMtd - a.actualMtd);
+}
+
+// src/server/sheetsAdapter.ts
 var DEFAULT_SPREADSHEET_ID = "1xBeKFihVIBn1n1dhrirKCg_Kn0cyCnpc8LbupFUy46E";
 var IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 var DATA_DIR = IS_SERVERLESS ? "/tmp/buddy-queue-data" : path.resolve(process.cwd(), "data");
@@ -6756,6 +7005,18 @@ async function ensureLocalDataFile() {
       parsed.db.settings.checkInRadiusMeters = sanitizeRadiusMeters(
         parsed.db.settings.checkInRadiusMeters
       );
+      if (!parsed.db.reminderAccount) {
+        parsed.db.reminderAccount = { ...DEFAULT_REMINDER_ACCOUNT };
+      }
+      if (!Array.isArray(parsed.db.reminderLogs)) {
+        parsed.db.reminderLogs = [];
+      }
+      if (!Array.isArray(parsed.db.smtSalesMtd)) {
+        parsed.db.smtSalesMtd = [];
+      }
+      if (!parsed.credentials.smtOtpChallenges) {
+        parsed.credentials.smtOtpChallenges = {};
+      }
       memoryEnvelopeFallback = parsed;
       if (!hasAttemptedInitialHydration && parsed.db.buddySessions.length === 0) {
         hasAttemptedInitialHydration = true;
@@ -6779,7 +7040,8 @@ async function ensureLocalDataFile() {
     db: hydrated?.ok ? hydrated.db : baseDb,
     credentials: {
       adminPasscodeHash: null,
-      smtPinHashes: {}
+      smtPinHashes: {},
+      smtOtpChallenges: {}
     }
   };
   await writeLocalEnvelope(initial);
@@ -6797,12 +7059,53 @@ async function writeLocalEnvelope(envelope) {
   }
 }
 var SHEET_TABS = {
-  // Full Columns A–F: Employee_ID, SMT_Name, Photo_URL, Active_Status, Role, Specialty
-  SMT_MASTER: ["Employee_ID", "SMT_Name", "Photo_URL", "Active_Status", "Role", "Specialty"],
+  // Full Columns A–G: Employee_ID, SMT_Name, Photo_URL, Active_Status, Role, Specialty, WhatsApp_Number
+  SMT_MASTER: ["Employee_ID", "SMT_Name", "Photo_URL", "Active_Status", "Role", "Specialty", "WhatsApp_Number"],
   DAILY_QUEUE: ["Date", "Queue_ID", "Employee_ID", "SMT_Name", "Queue_Number", "Queue_Status", "Created_At", "Updated_At"],
-  BUDDY_SESSIONS: ["Session_ID", "Date", "Employee_ID", "SMT_Name", "Entrance", "Standby_Slot", "Start_Time", "End_Time", "Duration_Seconds", "Session_Status", "Transaction_Status"],
-  TRANSACTIONS: ["Transaction_ID", "Session_ID", "Date", "Employee_ID", "SMT_Name", "Transaction_Value", "Transaction_Time", "Entrance"],
-  DAILY_REPORT: ["Date", "Total_SMT", "Total_Buddy", "Successful_Transactions", "No_Transactions", "Unfinished_Sessions", "Total_Sales", "Average_Duration_Seconds", "Closing_Time", "Report_Status"],
+  BUDDY_SESSIONS: [
+    "Session_ID",
+    "Date",
+    "Employee_ID",
+    "SMT_Name",
+    "Entrance",
+    "Standby_Slot",
+    "Start_Time",
+    "End_Time",
+    "Duration_Seconds",
+    "Session_Status",
+    "Transaction_Status",
+    "Fpro_Count",
+    "Comser_Value",
+    "Pending_Value",
+    "Pending_Reason"
+  ],
+  TRANSACTIONS: [
+    "Transaction_ID",
+    "Session_ID",
+    "Date",
+    "Employee_ID",
+    "SMT_Name",
+    "Transaction_Value",
+    "Transaction_Time",
+    "Entrance",
+    "Fpro_Count",
+    "Comser_Value"
+  ],
+  DAILY_REPORT: [
+    "Date",
+    "Total_SMT",
+    "Total_Buddy",
+    "Successful_Transactions",
+    "No_Transactions",
+    "Unfinished_Sessions",
+    "Total_Sales",
+    "Average_Duration_Seconds",
+    "Closing_Time",
+    "Report_Status",
+    "Total_Fpro",
+    "Total_Comser",
+    "Total_Pending_Value"
+  ],
   SYSTEM_SETTINGS: ["Setting_Key", "Setting_Value"],
   AUDIT_LOG: ["Timestamp", "User", "Action", "Previous_Value", "New_Value"]
 };
@@ -6844,6 +7147,7 @@ function parseSmtMasterRows(rows) {
     const colD = (row[3] ?? "").trim().toUpperCase();
     const colE = (row[4] ?? "").trim().toUpperCase().replace(/\s+/g, "_");
     const colF = (row[5] ?? "").trim();
+    const colG = (row[6] ?? "").trim();
     if (!colA || !colB) continue;
     if (i === 0 && /employee[_\s]?id|id/i.test(colA) && /name|nama/i.test(colB)) {
       continue;
@@ -6859,7 +7163,8 @@ function parseSmtMasterRows(rows) {
       photoUrl: normalizePhotoUrl(colC),
       activeStatus,
       role,
-      specialty: colF || "Sales Marketing Team"
+      specialty: colF || "Sales Marketing Team",
+      whatsappNumber: normalizeWhatsappNumber(colG) || ""
     });
   }
   return records;
@@ -6874,7 +7179,7 @@ async function pullSmtMasterFromGoogleSheet(spreadsheetIdOverride, oauthBearerTo
       const encodedId = encodeURIComponent(spreadsheetId);
       const data = await sheetsRestRequest(
         oauthBearerToken,
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:F200`
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:G200`
       );
       const records = parseSmtMasterRows(data.values ?? []);
       if (records.length > 0) {
@@ -6891,7 +7196,7 @@ async function pullSmtMasterFromGoogleSheet(spreadsheetIdOverride, oauthBearerTo
       const encodedId = encodeURIComponent(spreadsheetId);
       const data = await sheetsRestRequest(
         accessToken,
-        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:F200`
+        `https://sheets.googleapis.com/v4/spreadsheets/${encodedId}/values/SMT_MASTER!A1:G200`
       );
       const records = parseSmtMasterRows(data.values ?? []);
       if (records.length > 0) {
@@ -6925,7 +7230,7 @@ async function pullSmtMasterFromGoogleSheet(spreadsheetIdOverride, oauthBearerTo
   }
   for (const sheetTab of ["SMT_MASTER", "SMT MASTER"]) {
     try {
-      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&range=A1:F200`;
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetTab)}&range=A1:G200`;
       const resp = await fetch(url, { redirect: "follow" });
       if (!resp.ok) continue;
       const csvText = await resp.text();
@@ -6941,7 +7246,7 @@ async function pullSmtMasterFromGoogleSheet(spreadsheetIdOverride, oauthBearerTo
   }
   return {
     ok: false,
-    error: "Gagal membaca sheet SMT_MASTER (kolom A\u2013F). Pastikan tab bernama SMT_MASTER dan Spreadsheet dapat diakses."
+    error: "Gagal membaca sheet SMT_MASTER (kolom A\u2013G). Pastikan tab bernama SMT_MASTER dan Spreadsheet dapat diakses."
   };
 }
 function parseCsvTable(csvText) {
@@ -6959,6 +7264,17 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
   const parsedSmt = parseSmtMasterRows(smtRows);
   if (parsedSmt.length > 0) {
     db.smtMaster = parsedSmt;
+  }
+  const reminderRows = tabRows.REMINDER_AKUN ?? [];
+  if (reminderRows.length > 0) {
+    db.reminderAccount = parseReminderAccountRows(reminderRows, DEFAULT_REMINDER_ACCOUNT);
+  }
+  const salesRows = tabRows.SMT_SALES ?? [];
+  if (salesRows.length > 0) {
+    const parsedSales = parseSmtSalesRows(salesRows);
+    if (parsedSales.length > 0) {
+      db.smtSalesMtd = parsedSales;
+    }
   }
   const settingRows = tabRows.SYSTEM_SETTINGS ?? [];
   for (const row of settingRows) {
@@ -7058,7 +7374,11 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
       durationSeconds: Number.isFinite(Number(r[8])) ? Number(r[8]) : 0,
       sessionStatus: sessionStatus === "ACTIVE" || sessionStatus === "CANCELLED" || sessionStatus === "UNFINISHED" ? sessionStatus : "COMPLETED",
       transactionStatus: txStatus === "SUCCESS" || txStatus === "NO_TRANSACTION" ? txStatus : "PENDING",
-      transactionValue: 0
+      transactionValue: 0,
+      fproCount: Math.max(0, Math.round(parseLocaleNumber(r[11]))),
+      comserValue: Math.max(0, Math.round(parseLocaleNumber(r[12]))),
+      pendingValue: Math.max(0, Math.round(parseLocaleNumber(r[13]))),
+      pendingReason: (r[14] ?? "").trim() || void 0
     });
   }
   const txRows = tabRows.TRANSACTIONS ?? [];
@@ -7082,6 +7402,8 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
       employeeId,
       smtName: (r[4] ?? employeeId).trim(),
       transactionValue,
+      fproCount: Math.max(0, Math.round(parseLocaleNumber(r[8]))),
+      comserValue: Math.max(0, Math.round(parseLocaleNumber(r[9]))),
       transactionTime: (r[6] ?? wib.isoWib).trim(),
       entrance: normalizeEntrance((r[7] ?? "").trim(), slotFromSession),
       standbySlot: slotFromSession
@@ -7109,7 +7431,10 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
       totalSales: Number(String(r[6] ?? "0").replace(/[^\d.-]/g, "")) || 0,
       averageDurationSeconds: Number(r[7] ?? 0) || 0,
       closingTime: (r[8] ?? db.settings.closingTimeWib).trim(),
-      reportStatus: (r[9] ?? "").trim().toUpperCase() === "FINALIZED" ? "FINALIZED" : "IN_PROGRESS"
+      reportStatus: (r[9] ?? "").trim().toUpperCase() === "FINALIZED" ? "FINALIZED" : "IN_PROGRESS",
+      totalFpro: Math.max(0, Math.round(parseLocaleNumber(r[10]))),
+      totalComser: Math.max(0, Math.round(parseLocaleNumber(r[11]))),
+      totalPendingValue: Math.max(0, Math.round(parseLocaleNumber(r[12])))
     });
   }
   if (parsedReports.length > 0) db.dailyReports = parsedReports;
@@ -7140,16 +7465,16 @@ async function hydrateDatabaseFromGoogleSheet(spreadsheetIdOverride, oauthBearer
     return { ok: false, error: "Spreadsheet ID tidak valid." };
   }
   const baseDb = createInitialDatabase(/* @__PURE__ */ new Date());
-  const tabNames = Object.keys(SHEET_TABS);
+  const readTabs = [...Object.keys(SHEET_TABS), "REMINDER_AKUN", "SMT_SALES"];
   const tryBatchGet = async (token, source) => {
-    const rangesQuery = tabNames.map((t) => `ranges=${encodeURIComponent(`${t}!A1:L500`)}`).join("&");
+    const rangesQuery = readTabs.map((t) => `ranges=${encodeURIComponent(t === "SMT_SALES" ? `${t}!A1:T500` : `${t}!A1:P500`)}`).join("&");
     const data = await sheetsRestRequest(
       token,
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${rangesQuery}`
     );
     const tabRows = {};
     (data.valueRanges ?? []).forEach((vr, idx) => {
-      tabRows[tabNames[idx]] = vr.values ?? [];
+      tabRows[readTabs[idx]] = vr.values ?? [];
     });
     if ((tabRows.SMT_MASTER ?? []).length === 0) return null;
     return {
@@ -7187,11 +7512,32 @@ async function hydrateDatabaseFromGoogleSheet(spreadsheetIdOverride, oauthBearer
       if (resp.ok) {
         const json2 = await resp.json().catch(() => ({}));
         if (json2.ok && json2.data && Array.isArray(json2.data.SMT_MASTER) && json2.data.SMT_MASTER.length > 0) {
+          const mergedData = { ...json2.data };
+          const missingRefTabs = ["REMINDER_AKUN", "SMT_SALES"].filter(
+            (t) => !Array.isArray(mergedData[t]) || mergedData[t].length === 0
+          );
+          if (missingRefTabs.length > 0) {
+            await Promise.all(
+              missingRefTabs.map(async (tab) => {
+                try {
+                  const rangeParam = tab === "SMT_SALES" ? "&range=A1:T500" : "";
+                  const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}${rangeParam}`;
+                  const r = await fetch(url, { redirect: "follow" });
+                  if (r.ok) {
+                    const text = await r.text();
+                    const parsedRows = parseCsvTable(text);
+                    if (parsedRows.length > 0) mergedData[tab] = parsedRows;
+                  }
+                } catch {
+                }
+              })
+            );
+          }
           return {
             ok: true,
             source: "gas_lockservice",
             spreadsheetId,
-            db: buildDatabaseFromTabRows(json2.data, baseDb)
+            db: buildDatabaseFromTabRows(mergedData, baseDb)
           };
         }
       }
@@ -7200,8 +7546,9 @@ async function hydrateDatabaseFromGoogleSheet(spreadsheetIdOverride, oauthBearer
   }
   try {
     const entries = await Promise.all(
-      tabNames.map(async (tab) => {
-        const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+      readTabs.map(async (tab) => {
+        const rangeParam = tab === "SMT_SALES" ? "&range=A1:T500" : "";
+        const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}${rangeParam}`;
         const resp = await fetch(url, { redirect: "follow" });
         if (!resp.ok) return [tab, []];
         const text = await resp.text();
@@ -7319,7 +7666,7 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
   }
   const dataUpdates = [
     {
-      range: "SMT_MASTER!A1:F200",
+      range: "SMT_MASTER!A1:G200",
       values: [
         SHEET_TABS.SMT_MASTER,
         ...db.smtMaster.map((s) => [
@@ -7328,7 +7675,8 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
           s.photoUrl || "",
           s.activeStatus,
           s.role,
-          s.specialty || ""
+          s.specialty || "",
+          s.whatsappNumber || ""
         ])
       ]
     },
@@ -7363,7 +7711,11 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
           b.endTime ?? "",
           b.durationSeconds,
           b.sessionStatus,
-          b.transactionStatus
+          b.transactionStatus,
+          b.fproCount ?? 0,
+          b.comserValue ?? 0,
+          b.pendingValue ?? 0,
+          b.pendingReason ?? ""
         ])
       ]
     },
@@ -7379,7 +7731,9 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
           t.smtName,
           t.transactionValue,
           t.transactionTime,
-          t.entrance
+          t.entrance,
+          t.fproCount ?? 0,
+          t.comserValue ?? 0
         ])
       ]
     },
@@ -7397,7 +7751,10 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
           r.totalSales,
           r.averageDurationSeconds,
           r.closingTime,
-          r.reportStatus
+          r.reportStatus,
+          r.totalFpro ?? 0,
+          r.totalComser ?? 0,
+          r.totalPendingValue ?? 0
         ])
       ]
     },
@@ -32406,6 +32763,265 @@ async function synthesizeVoiceStudioAnnouncement(params) {
   };
 }
 
+// src/server/whatsappService.ts
+function isWhatsAppGatewayConfigured() {
+  return Boolean(
+    process.env.FONNTE_TOKEN?.trim() || process.env.WA_GATEWAY_URL?.trim() || process.env.GAS_WEBAPP_URL?.trim() && process.env.GAS_WA_ENABLED === "true"
+  );
+}
+async function dispatchWhatsAppReminder(params) {
+  const wib = getWibParts(/* @__PURE__ */ new Date());
+  const normalizedTarget = normalizeWhatsappNumber(params.recipientWhatsapp);
+  const normalizedSender = normalizeWhatsappNumber(params.sender.whatsappNumber) || params.sender.whatsappNumber;
+  const reminderId = `WA-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const waLink = normalizedTarget ? buildWaMeLink(normalizedTarget, params.message) : "";
+  if (!normalizedTarget) {
+    return {
+      reminderId,
+      type: params.type,
+      senderStore: params.sender.storeName,
+      senderWhatsapp: normalizedSender,
+      recipientEmployeeId: params.recipientEmployeeId,
+      recipientName: params.recipientName,
+      recipientWhatsapp: "",
+      standbySlot: params.standbySlot,
+      message: params.message,
+      status: "SKIPPED_NO_PHONE",
+      provider: "none",
+      waLink: "",
+      error: "Nomor WhatsApp SMT belum diisi di sheet SMT_MASTER kolom G.",
+      createdAt: wib.isoWib
+    };
+  }
+  const fonnteToken = process.env.FONNTE_TOKEN?.trim();
+  if (fonnteToken) {
+    try {
+      const resp = await fetch("https://api.fonnte.com/send", {
+        method: "POST",
+        headers: {
+          Authorization: fonnteToken,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          target: normalizedTarget,
+          message: params.message,
+          countryCode: "62"
+        })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data.status !== false) {
+        return {
+          reminderId,
+          type: params.type,
+          senderStore: params.sender.storeName,
+          senderWhatsapp: normalizedSender,
+          recipientEmployeeId: params.recipientEmployeeId,
+          recipientName: params.recipientName,
+          recipientWhatsapp: normalizedTarget,
+          standbySlot: params.standbySlot,
+          message: params.message,
+          status: "SENT",
+          provider: "fonnte",
+          waLink,
+          createdAt: wib.isoWib
+        };
+      }
+      return {
+        reminderId,
+        type: params.type,
+        senderStore: params.sender.storeName,
+        senderWhatsapp: normalizedSender,
+        recipientEmployeeId: params.recipientEmployeeId,
+        recipientName: params.recipientName,
+        recipientWhatsapp: normalizedTarget,
+        standbySlot: params.standbySlot,
+        message: params.message,
+        status: "FAILED",
+        provider: "fonnte",
+        waLink,
+        error: data.reason || `Fonnte HTTP ${resp.status}`,
+        createdAt: wib.isoWib
+      };
+    } catch (err) {
+      return {
+        reminderId,
+        type: params.type,
+        senderStore: params.sender.storeName,
+        senderWhatsapp: normalizedSender,
+        recipientEmployeeId: params.recipientEmployeeId,
+        recipientName: params.recipientName,
+        recipientWhatsapp: normalizedTarget,
+        standbySlot: params.standbySlot,
+        message: params.message,
+        status: "FAILED",
+        provider: "fonnte",
+        waLink,
+        error: err instanceof Error ? err.message : "Gagal menghubungi Fonnte.",
+        createdAt: wib.isoWib
+      };
+    }
+  }
+  const gatewayUrl = process.env.WA_GATEWAY_URL?.trim();
+  if (gatewayUrl) {
+    try {
+      const headers = { "Content-Type": "application/json" };
+      const gatewayToken = process.env.WA_GATEWAY_TOKEN?.trim();
+      if (gatewayToken) {
+        headers.Authorization = `Bearer ${gatewayToken}`;
+      }
+      const resp = await fetch(gatewayUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          type: params.type,
+          from: normalizedSender,
+          senderStore: params.sender.storeName,
+          to: normalizedTarget,
+          target: normalizedTarget,
+          message: params.message,
+          recipientEmployeeId: params.recipientEmployeeId,
+          recipientName: params.recipientName
+        })
+      });
+      if (resp.ok) {
+        return {
+          reminderId,
+          type: params.type,
+          senderStore: params.sender.storeName,
+          senderWhatsapp: normalizedSender,
+          recipientEmployeeId: params.recipientEmployeeId,
+          recipientName: params.recipientName,
+          recipientWhatsapp: normalizedTarget,
+          standbySlot: params.standbySlot,
+          message: params.message,
+          status: "SENT",
+          provider: "webhook_gateway",
+          waLink,
+          createdAt: wib.isoWib
+        };
+      }
+      const errText = await resp.text().catch(() => "");
+      return {
+        reminderId,
+        type: params.type,
+        senderStore: params.sender.storeName,
+        senderWhatsapp: normalizedSender,
+        recipientEmployeeId: params.recipientEmployeeId,
+        recipientName: params.recipientName,
+        recipientWhatsapp: normalizedTarget,
+        standbySlot: params.standbySlot,
+        message: params.message,
+        status: "FAILED",
+        provider: "webhook_gateway",
+        waLink,
+        error: `Gateway HTTP ${resp.status}: ${errText.slice(0, 120)}`,
+        createdAt: wib.isoWib
+      };
+    } catch (err) {
+      return {
+        reminderId,
+        type: params.type,
+        senderStore: params.sender.storeName,
+        senderWhatsapp: normalizedSender,
+        recipientEmployeeId: params.recipientEmployeeId,
+        recipientName: params.recipientName,
+        recipientWhatsapp: normalizedTarget,
+        standbySlot: params.standbySlot,
+        message: params.message,
+        status: "FAILED",
+        provider: "webhook_gateway",
+        waLink,
+        error: err instanceof Error ? err.message : "Gagal menghubungi WA Gateway.",
+        createdAt: wib.isoWib
+      };
+    }
+  }
+  const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
+  if (gasUrl && process.env.GAS_WA_ENABLED === "true") {
+    try {
+      const resp = await fetch(gasUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SEND_WA",
+          secret: process.env.GAS_SHARED_SECRET ?? "",
+          type: params.type,
+          from: normalizedSender,
+          to: normalizedTarget,
+          message: params.message
+        })
+      });
+      const json2 = await resp.json().catch(() => ({}));
+      if (resp.ok && json2.ok) {
+        return {
+          reminderId,
+          type: params.type,
+          senderStore: params.sender.storeName,
+          senderWhatsapp: normalizedSender,
+          recipientEmployeeId: params.recipientEmployeeId,
+          recipientName: params.recipientName,
+          recipientWhatsapp: normalizedTarget,
+          standbySlot: params.standbySlot,
+          message: params.message,
+          status: "SENT",
+          provider: "gas_wa_bridge",
+          waLink,
+          createdAt: wib.isoWib
+        };
+      }
+      return {
+        reminderId,
+        type: params.type,
+        senderStore: params.sender.storeName,
+        senderWhatsapp: normalizedSender,
+        recipientEmployeeId: params.recipientEmployeeId,
+        recipientName: params.recipientName,
+        recipientWhatsapp: normalizedTarget,
+        standbySlot: params.standbySlot,
+        message: params.message,
+        status: "FAILED",
+        provider: "gas_wa_bridge",
+        waLink,
+        error: json2.error || `GAS WA HTTP ${resp.status}`,
+        createdAt: wib.isoWib
+      };
+    } catch (err) {
+      return {
+        reminderId,
+        type: params.type,
+        senderStore: params.sender.storeName,
+        senderWhatsapp: normalizedSender,
+        recipientEmployeeId: params.recipientEmployeeId,
+        recipientName: params.recipientName,
+        recipientWhatsapp: normalizedTarget,
+        standbySlot: params.standbySlot,
+        message: params.message,
+        status: "FAILED",
+        provider: "gas_wa_bridge",
+        waLink,
+        error: err instanceof Error ? err.message : "Gagal menghubungi GAS WA bridge.",
+        createdAt: wib.isoWib
+      };
+    }
+  }
+  return {
+    reminderId,
+    type: params.type,
+    senderStore: params.sender.storeName,
+    senderWhatsapp: normalizedSender,
+    recipientEmployeeId: params.recipientEmployeeId,
+    recipientName: params.recipientName,
+    recipientWhatsapp: normalizedTarget,
+    standbySlot: params.standbySlot,
+    message: params.message,
+    status: "PENDING_MANUAL",
+    provider: "manual_wa_link",
+    waLink,
+    error: "Gateway WA otomatis (FONNTE_TOKEN / WA_GATEWAY_URL) belum disetel \u2014 gunakan tautan wa.me atau aktifkan env gateway.",
+    createdAt: wib.isoWib
+  };
+}
+
 // src/server/xlsxGenerator.ts
 import zlib from "node:zlib";
 function escapeXml(value) {
@@ -32514,14 +33130,15 @@ function generateBuddyQueueXlsx(db) {
     {
       name: "SMT_MASTER",
       rows: [
-        ["Employee_ID", "SMT_Name", "Photo_URL", "Active_Status", "Role", "Specialty"],
+        ["Employee_ID", "SMT_Name", "Photo_URL", "Active_Status", "Role", "Specialty", "WhatsApp_Number"],
         ...db.smtMaster.map((s) => [
           s.employeeId,
           s.smtName,
           s.photoUrl || "",
           s.activeStatus,
           s.role,
-          s.specialty || ""
+          s.specialty || "",
+          s.whatsappNumber || ""
         ])
       ]
     },
@@ -32555,7 +33172,11 @@ function generateBuddyQueueXlsx(db) {
           "End_Time",
           "Duration_Seconds",
           "Session_Status",
-          "Transaction_Status"
+          "Transaction_Status",
+          "Fpro_Count",
+          "Comser_Value",
+          "Pending_Value",
+          "Pending_Reason"
         ],
         ...db.buddySessions.map((b) => [
           b.sessionId,
@@ -32568,7 +33189,11 @@ function generateBuddyQueueXlsx(db) {
           b.endTime ?? "",
           b.durationSeconds,
           b.sessionStatus,
-          b.transactionStatus
+          b.transactionStatus,
+          b.fproCount ?? 0,
+          b.comserValue ?? 0,
+          b.pendingValue ?? 0,
+          b.pendingReason ?? ""
         ])
       ]
     },
@@ -32583,7 +33208,9 @@ function generateBuddyQueueXlsx(db) {
           "SMT_Name",
           "Transaction_Value",
           "Transaction_Time",
-          "Entrance"
+          "Entrance",
+          "Fpro_Count",
+          "Comser_Value"
         ],
         ...db.transactions.map((t) => [
           t.transactionId,
@@ -32593,7 +33220,9 @@ function generateBuddyQueueXlsx(db) {
           t.smtName,
           t.transactionValue,
           t.transactionTime,
-          t.entrance
+          t.entrance,
+          t.fproCount ?? 0,
+          t.comserValue ?? 0
         ])
       ]
     },
@@ -32610,7 +33239,10 @@ function generateBuddyQueueXlsx(db) {
           "Total_Sales",
           "Average_Duration_Seconds",
           "Closing_Time",
-          "Report_Status"
+          "Report_Status",
+          "Total_Fpro",
+          "Total_Comser",
+          "Total_Pending_Value"
         ],
         ...db.dailyReports.map((r) => [
           r.date,
@@ -32622,7 +33254,10 @@ function generateBuddyQueueXlsx(db) {
           r.totalSales,
           r.averageDurationSeconds,
           r.closingTime,
-          r.reportStatus
+          r.reportStatus,
+          r.totalFpro ?? 0,
+          r.totalComser ?? 0,
+          r.totalPendingValue ?? 0
         ])
       ]
     },
@@ -32750,9 +33385,14 @@ function buildPublicSnapshot(db, includeAudit) {
   const activeSessions = getActiveSessions(db, opDate);
   const todaySessions = db.buddySessions.filter((s) => s.date === opDate);
   const todayTransactions = db.transactions.filter((t) => t.date === opDate);
+  const reminderLogs = (db.reminderLogs ?? []).slice(0, 40);
   return {
     settings: db.settings,
     smtMaster: db.smtMaster,
+    reminderAccount: db.reminderAccount,
+    reminderLogs,
+    smtSalesMtd: db.smtSalesMtd ?? [],
+    waGatewayConfigured: isWhatsAppGatewayConfigured(),
     waitingQueue,
     pausedQueue,
     frozenQueue,
@@ -32764,6 +33404,7 @@ function buildPublicSnapshot(db, includeAudit) {
     dailyReports: db.dailyReports,
     auditLog: includeAudit ? db.auditLog : [],
     latestAnnouncement: db.announcements[0] ?? null,
+    latestReminder: reminderLogs[0] ?? null,
     serverTimeWib: wib.time,
     serverDateWib: wib.date,
     isClosingTimePassed: isPastClosingWib(now, db.settings.closingTimeWib),
@@ -32838,7 +33479,105 @@ function createApiHandler() {
           adminClaimed,
           hasEnvAdmin,
           claimedSmtIds: Object.keys(env2.credentials.smtPinHashes),
+          waGatewayConfigured: isWhatsAppGatewayConfigured(),
+          reminderAccount: env2.db.reminderAccount,
           user: user ? { role: user.role, displayName: user.displayName, employeeId: user.employeeId } : { role: "DISPLAY", displayName: "Public 3D Display" }
+        });
+        return;
+      }
+      if (method === "POST" && pathname === "/api/auth/request-otp") {
+        const body = await readJsonBody(req);
+        const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim().toUpperCase() : "";
+        const latitude = Number(body.latitude);
+        const longitude = Number(body.longitude);
+        const accuracyMeters = body.accuracyMeters !== void 0 && Number.isFinite(Number(body.accuracyMeters)) ? Math.round(Number(body.accuracyMeters)) : void 0;
+        const env2 = await readEnvelope();
+        const smt = env2.db.smtMaster.find(
+          (s) => s.employeeId === employeeId && s.activeStatus === "ACTIVE"
+        );
+        if (!smt) {
+          sendJson(res, 404, { ok: false, error: "Akun SMT aktif tidak ditemukan di SMT_MASTER." });
+          return;
+        }
+        const geo = evaluateStoreGeofence(
+          latitude,
+          longitude,
+          env2.db.settings.storeLatitude,
+          env2.db.settings.storeLongitude,
+          env2.db.settings.checkInRadiusMeters
+        );
+        if (!geo.validCoordinates) {
+          sendJson(res, 400, {
+            ok: false,
+            code: "GPS_REQUIRED",
+            error: `Ambil lokasi GPS terlebih dahulu di area ${env2.db.settings.storeName} sebelum meminta kode OTP.`
+          });
+          return;
+        }
+        if (!geo.withinRadius) {
+          sendJson(res, 403, {
+            ok: false,
+            code: "OUT_OF_RANGE",
+            distanceMeters: geo.distanceMeters,
+            radiusMeters: geo.radiusMeters,
+            error: `Lokasi di luar radius: Anda berjarak ${geo.distanceMeters} m dari ${env2.db.settings.storeName} (maks ${geo.radiusMeters} m).`
+          });
+          return;
+        }
+        const targetWa = normalizeWhatsappNumber(smt.whatsappNumber);
+        if (!targetWa) {
+          sendJson(res, 400, {
+            ok: false,
+            code: "MISSING_WHATSAPP",
+            error: `Nomor WhatsApp untuk ${smt.smtName} belum diisi di sheet SMT_MASTER kolom G. Minta Admin melengkapi nomor WA terlebih dahulu.`
+          });
+          return;
+        }
+        const otpCode = String(crypto3.randomInt(1e5, 1e6));
+        const expiresInSeconds = 300;
+        const message = formatOtpMessage({
+          storeName: env2.db.settings.storeName,
+          smtName: smt.smtName,
+          employeeId: smt.employeeId,
+          otpCode,
+          expiresMinutes: 5
+        });
+        const gatewayConfigured = isWhatsAppGatewayConfigured();
+        const waLog = await dispatchWhatsAppReminder({
+          type: "OTP_LOGIN",
+          sender: env2.db.reminderAccount,
+          recipientEmployeeId: smt.employeeId,
+          recipientName: smt.smtName,
+          recipientWhatsapp: targetWa,
+          message
+        });
+        await mutateEnvelope(async (curr) => {
+          if (!curr.credentials.smtOtpChallenges) {
+            curr.credentials.smtOtpChallenges = {};
+          }
+          curr.credentials.smtOtpChallenges[smt.employeeId] = {
+            codeHash: hashPasscode(otpCode),
+            expiresAtMs: Date.now() + expiresInSeconds * 1e3,
+            latitude,
+            longitude,
+            accuracyMeters
+          };
+          if (!Array.isArray(curr.db.reminderLogs)) curr.db.reminderLogs = [];
+          curr.db.reminderLogs.unshift(waLog);
+          if (curr.db.reminderLogs.length > 100) curr.db.reminderLogs.length = 100;
+          curr.db.stateVersion += 1;
+          return { envelope: curr, changed: true, result: true };
+        });
+        sendJson(res, 200, {
+          ok: true,
+          maskedPhone: maskWhatsappNumber(targetWa),
+          deliveryStatus: waLog.status,
+          deliveryMode: gatewayConfigured ? "AUTO_GATEWAY" : "MANUAL_WA_LINK",
+          provider: waLog.provider,
+          waLink: waLog.waLink,
+          expiresInSeconds,
+          message: waLog.status === "SENT" ? `Kode OTP 6 digit telah dikirim otomatis ke WhatsApp ${maskWhatsappNumber(targetWa)}.` : waLog.status === "PENDING_MANUAL" ? `Gateway WA otomatis belum disetel (Mode Uji). Gunakan kode di bawah atau klik kirim via WhatsApp ke ${maskWhatsappNumber(targetWa)}.` : `Pengiriman otomatis gagal (${waLog.error || "cek gateway"}). Gunakan tautan wa.me manual.`,
+          previewOtp: gatewayConfigured ? void 0 : otpCode
         });
         return;
       }
@@ -32920,8 +33659,13 @@ function createApiHandler() {
             sendJson(res, 404, { ok: false, error: "SMT tidak ditemukan atau tidak aktif." });
             return;
           }
-          if (passcode.length < 4) {
-            sendJson(res, 400, { ok: false, error: "PIN SMT minimal 4 karakter." });
+          const otpCode = (typeof body.otpCode === "string" ? body.otpCode.trim() : passcode).replace(/\s+/g, "");
+          if (!/^\d{6}$/.test(otpCode)) {
+            sendJson(res, 400, {
+              ok: false,
+              code: "OTP_REQUIRED",
+              error: "Masukkan kode OTP 6 digit yang dikirim ke WhatsApp Anda."
+            });
             return;
           }
           const latitude = Number(body.latitude);
@@ -32953,16 +33697,42 @@ function createApiHandler() {
             return;
           }
           const loginOut = await mutateEnvelope(async (curr) => {
-            const existingHash = curr.credentials.smtPinHashes[smt.employeeId];
-            if (!existingHash) {
-              curr.credentials.smtPinHashes[smt.employeeId] = hashPasscode(passcode);
-            } else if (!verifyPasscodeHash(passcode, existingHash)) {
+            const challenge = curr.credentials.smtOtpChallenges?.[smt.employeeId];
+            if (!challenge) {
               return {
                 envelope: curr,
                 changed: false,
-                result: { ok: false, status: 401, error: "PIN SMT tidak valid." }
+                result: {
+                  ok: false,
+                  status: 401,
+                  error: 'Belum ada kode OTP aktif. Klik "Kirim Kode OTP WhatsApp" terlebih dahulu.'
+                }
               };
             }
+            if (Date.now() > challenge.expiresAtMs) {
+              delete curr.credentials.smtOtpChallenges[smt.employeeId];
+              return {
+                envelope: curr,
+                changed: true,
+                result: {
+                  ok: false,
+                  status: 401,
+                  error: "Kode OTP sudah kedaluwarsa (lebih dari 5 menit). Minta kode OTP baru."
+                }
+              };
+            }
+            if (!verifyPasscodeHash(otpCode, challenge.codeHash)) {
+              return {
+                envelope: curr,
+                changed: false,
+                result: {
+                  ok: false,
+                  status: 401,
+                  error: "Kode OTP 6 digit tidak sesuai. Periksa kembali pesan WhatsApp Anda."
+                }
+              };
+            }
+            delete curr.credentials.smtOtpChallenges[smt.employeeId];
             const wib = getWibParts(/* @__PURE__ */ new Date());
             const opDate = curr.db.settings.operationalDate;
             const existingQueue = curr.db.dailyQueue.find(
@@ -33000,7 +33770,7 @@ function createApiHandler() {
             if (!mutation.ok || !mutation.data) {
               return {
                 envelope: curr,
-                changed: !existingHash,
+                changed: true,
                 result: {
                   ok: true,
                   alreadyQueued: false,
@@ -33144,7 +33914,8 @@ function createApiHandler() {
           const mutation = startBuddySession(env2.db, {
             employeeId,
             actor: authUser.employeeId ?? authUser.displayName ?? "OPERATOR",
-            opId
+            opId,
+            allowAdminOverride: authUser.role === "ADMIN"
           });
           env2.db = mutation.db;
           return {
@@ -33162,14 +33933,46 @@ function createApiHandler() {
           });
           return;
         }
+        let latestReminder = null;
+        let finalDb = out.db;
+        if (!out.idempotentReplay && out.nextWaitingSmt && out.nextTargetSlot) {
+          const nextProfile = out.db.smtMaster.find(
+            (s) => s.employeeId === out.nextWaitingSmt.employeeId
+          );
+          const message = formatNextQueueReminderMessage({
+            storeName: out.db.settings.storeName,
+            nextSmtName: out.nextWaitingSmt.smtName,
+            nextEmployeeId: out.nextWaitingSmt.employeeId,
+            standbySlot: out.nextTargetSlot.slotCode,
+            entranceName: out.nextTargetSlot.entranceName,
+            previousSmtName: out.data?.smtName
+          });
+          latestReminder = await dispatchWhatsAppReminder({
+            type: "NEXT_QUEUE",
+            sender: out.db.reminderAccount,
+            recipientEmployeeId: out.nextWaitingSmt.employeeId,
+            recipientName: out.nextWaitingSmt.smtName,
+            recipientWhatsapp: nextProfile?.whatsappNumber ?? "",
+            standbySlot: out.nextTargetSlot.slotCode,
+            message
+          });
+          finalDb = await mutateEnvelope(async (env2) => {
+            if (!Array.isArray(env2.db.reminderLogs)) env2.db.reminderLogs = [];
+            env2.db.reminderLogs.unshift(latestReminder);
+            if (env2.db.reminderLogs.length > 100) env2.db.reminderLogs.length = 100;
+            env2.db.stateVersion += 1;
+            return { envelope: env2, changed: true, result: env2.db };
+          });
+        }
         if (!out.idempotentReplay) {
-          broadcastSnapshotUpdate(buildPublicSnapshot(out.db, false));
+          broadcastSnapshotUpdate(buildPublicSnapshot(finalDb, false));
         }
         sendJson(res, 200, {
           ok: true,
           idempotentReplay: Boolean(out.idempotentReplay),
           session: out.data,
-          snapshot: buildPublicSnapshot(out.db, authUser.role === "ADMIN")
+          reminder: latestReminder,
+          snapshot: buildPublicSnapshot(finalDb, authUser.role === "ADMIN")
         });
         return;
       }
@@ -33180,6 +33983,10 @@ function createApiHandler() {
         const sessionId = typeof body.sessionId === "string" ? body.sessionId.trim() : "";
         const outcome = body.outcome;
         const transactionValue = Number(body.transactionValue ?? 0);
+        const fproCount = body.fproCount !== void 0 ? Number(body.fproCount) : 0;
+        const comserValue = body.comserValue !== void 0 ? Number(body.comserValue) : 0;
+        const pendingValue = body.pendingValue !== void 0 ? Number(body.pendingValue) : 0;
+        const pendingReason = typeof body.pendingReason === "string" ? body.pendingReason.trim() : "";
         const opId = typeof body.opId === "string" ? body.opId.trim() : void 0;
         if (!sessionId || outcome !== "SUCCESS" && outcome !== "NO_TRANSACTION") {
           sendJson(res, 400, { ok: false, error: "Data penyelesaian sesi tidak valid." });
@@ -33203,6 +34010,10 @@ function createApiHandler() {
             sessionId,
             outcome,
             transactionValue,
+            fproCount,
+            comserValue,
+            pendingValue,
+            pendingReason,
             actor: authUser.employeeId ?? authUser.displayName ?? "OPERATOR",
             opId
           });
@@ -33519,7 +34330,8 @@ function createApiHandler() {
             photoUrl: normalizePhotoUrl(smtInput.photoUrl),
             activeStatus: smtInput.activeStatus === "INACTIVE" ? "INACTIVE" : "ACTIVE",
             role: smtInput.role === "LEAD_SMT" || smtInput.role === "SENIOR_SMT" ? smtInput.role : "SMT",
-            specialty: smtInput.specialty?.trim() || "Sales Marketing Team"
+            specialty: smtInput.specialty?.trim() || "Sales Marketing Team",
+            whatsappNumber: normalizeWhatsappNumber(smtInput.whatsappNumber) || ""
           };
           const prevText = existingIdx >= 0 ? JSON.stringify(env2.db.smtMaster[existingIdx]) : "NEW";
           if (existingIdx >= 0) {
@@ -33590,25 +34402,11 @@ function createApiHandler() {
               q.updatedAt = wib.isoWib;
             }
           }
-          if (env2.db.settings.systemStatus === "OPEN") {
-            const alreadyInQueueOrActive = /* @__PURE__ */ new Set([
-              ...env2.db.dailyQueue.filter((q) => q.date === opDate && (q.queueStatus === "WAITING" || q.queueStatus === "PAUSED" || q.queueStatus === "BUDDY")).map((q) => q.employeeId),
-              ...env2.db.buddySessions.filter((s) => s.date === opDate && s.sessionStatus === "ACTIVE").map((s) => s.employeeId)
-            ]);
-            for (const rec of pulled.records) {
-              if (rec.activeStatus === "ACTIVE" && !alreadyInQueueOrActive.has(rec.employeeId)) {
-                env2.db = registerSmtToQueue(env2.db, {
-                  employeeId: rec.employeeId,
-                  actor: "GOOGLE_SHEETS_SYNC"
-                }).db;
-              }
-            }
-          }
           env2.db.auditLog.unshift({
             id: `AUD-${Date.now()}`,
             timestamp: wib.isoWib,
             user: authUser.displayName ?? "ADMIN",
-            action: "SYNC_SMT_MASTER_A_TO_F",
+            action: "SYNC_SMT_MASTER_A_TO_G",
             previousValue: `${prevCount} SMT`,
             newValue: `${pulled.records.length} SMT via ${pulled.source} (${pulled.spreadsheetId})`
           });
@@ -33649,8 +34447,48 @@ function createApiHandler() {
           spreadsheetId: hydrated.spreadsheetId,
           sessions: out.buddySessions.length,
           transactions: out.transactions.length,
+          smtSalesCount: out.smtSalesMtd?.length ?? 0,
+          reminderAccount: out.reminderAccount,
           snapshot: buildPublicSnapshot(out, true)
         });
+        return;
+      }
+      if (method === "POST" && pathname === "/api/admin/reminder/resend") {
+        const authUser = authenticateRoles(req, res, "ADMIN");
+        if (!authUser) return;
+        const env2 = await readEnvelope();
+        const nextWaiting = getWaitingQueue(env2.db)[0];
+        if (!nextWaiting) {
+          sendJson(res, 400, { ok: false, error: "Tidak ada SMT yang menunggu di antrian saat ini." });
+          return;
+        }
+        const profile = env2.db.smtMaster.find((s) => s.employeeId === nextWaiting.employeeId);
+        const slot = selectNextAvailableSlot(env2.db)?.slot ?? env2.db.settings.slots[0];
+        const message = formatNextQueueReminderMessage({
+          storeName: env2.db.settings.storeName,
+          nextSmtName: nextWaiting.smtName,
+          nextEmployeeId: nextWaiting.employeeId,
+          standbySlot: slot.slotCode,
+          entranceName: slot.entranceName
+        });
+        const reminder = await dispatchWhatsAppReminder({
+          type: "NEXT_QUEUE",
+          sender: env2.db.reminderAccount,
+          recipientEmployeeId: nextWaiting.employeeId,
+          recipientName: nextWaiting.smtName,
+          recipientWhatsapp: profile?.whatsappNumber ?? "",
+          standbySlot: slot.slotCode,
+          message
+        });
+        const updatedDb = await mutateEnvelope(async (curr) => {
+          if (!Array.isArray(curr.db.reminderLogs)) curr.db.reminderLogs = [];
+          curr.db.reminderLogs.unshift(reminder);
+          if (curr.db.reminderLogs.length > 100) curr.db.reminderLogs.length = 100;
+          curr.db.stateVersion += 1;
+          return { envelope: curr, changed: true, result: curr.db };
+        });
+        broadcastSnapshotUpdate(buildPublicSnapshot(updatedDb, false));
+        sendJson(res, 200, { ok: true, reminder, snapshot: buildPublicSnapshot(updatedDb, true) });
         return;
       }
       if (method === "POST" && pathname === "/api/admin/push-snapshot-to-sheet") {

@@ -1,4 +1,9 @@
-import type { BuddySessionRecord, SmtMasterRecord, TransactionRecord } from '../types/buddyQueue';
+import type {
+  BuddySessionRecord,
+  SmtMasterRecord,
+  SmtSalesMtdRecord,
+  TransactionRecord,
+} from '../types/buddyQueue';
 import { formatDurationSeconds, formatIdr, getWibParts } from './wibTime';
 
 export interface WeeklySmtSummary {
@@ -11,8 +16,14 @@ export interface WeeklySmtSummary {
   failCount: number;
   crPercent: number;
   totalSales: number;
+  successSalesValue: number;
+  failedPendingValue: number;
+  totalFpro: number;
+  totalComser: number;
   avgTicket: number;
   avgDurationSeconds: number;
+  mtdSales?: SmtSalesMtdRecord;
+  buddyShareOfMtdPct: number;
   archetype: string;
   casualInsight: string;
 }
@@ -26,6 +37,14 @@ export interface WeeklyTeamInsights {
   failCount: number;
   overallCrPercent: number;
   totalSales: number;
+  successSalesValue: number;
+  failedPendingValue: number;
+  totalFpro: number;
+  totalComser: number;
+  mtdTotalTarget: number;
+  mtdTotalActual: number;
+  mtdAchievementPct: number;
+  mtdUpdatedDate: string;
   headlineSummary: string;
   smtInsights: WeeklySmtSummary[];
 }
@@ -49,9 +68,12 @@ export function generateWeeklyInsights(params: {
   smtMaster: SmtMasterRecord[];
   sessions: BuddySessionRecord[];
   transactions: TransactionRecord[];
+  smtSalesMtd?: SmtSalesMtdRecord[];
   referenceDate?: Date;
 }): WeeklyTeamInsights {
   const { startDate, endDate } = getWeeklyWindowBounds(params.referenceDate);
+  const mtdList = params.smtSalesMtd ?? [];
+  const mtdByEmpId = new Map(mtdList.map((r) => [r.employeeId.toUpperCase(), r]));
 
   const weeklySessions = params.sessions.filter(
     (s) => s.date >= startDate && s.date <= endDate,
@@ -61,10 +83,21 @@ export function generateWeeklyInsights(params: {
   );
 
   const completedAll = weeklySessions.filter((s) => s.sessionStatus === 'COMPLETED');
-  const successAll = completedAll.filter((s) => s.transactionStatus === 'SUCCESS').length;
-  const failAll = completedAll.filter((s) => s.transactionStatus === 'NO_TRANSACTION').length;
+  const successSessionsAll = completedAll.filter((s) => s.transactionStatus === 'SUCCESS');
+  const failSessionsAll = completedAll.filter((s) => s.transactionStatus === 'NO_TRANSACTION');
+  const successAll = successSessionsAll.length;
+  const failAll = failSessionsAll.length;
   const overallCr = calculateCrPercent(successAll, completedAll.length);
   const totalSalesAll = weeklyTransactions.reduce((sum, t) => sum + t.transactionValue, 0);
+  const failedPendingAll = failSessionsAll.reduce((sum, s) => sum + (s.pendingValue ?? 0), 0);
+  const totalFproAll = successSessionsAll.reduce((sum, s) => sum + (s.fproCount ?? 0), 0);
+  const totalComserAll = successSessionsAll.reduce((sum, s) => sum + (s.comserValue ?? 0), 0);
+
+  const mtdTotalTarget = mtdList.reduce((sum, r) => sum + r.targetMtd, 0);
+  const mtdTotalActual = mtdList.reduce((sum, r) => sum + r.actualMtd, 0);
+  const mtdAchievementPct =
+    mtdTotalTarget > 0 ? Number(((mtdTotalActual / mtdTotalTarget) * 100).toFixed(1)) : 0;
+  const mtdUpdatedDate = mtdList.find((r) => r.updatedDate)?.updatedDate ?? '';
 
   const avgBuddyTeam =
     params.smtMaster.length > 0 ? weeklySessions.length / params.smtMaster.length : 0;
@@ -74,11 +107,22 @@ export function generateWeeklyInsights(params: {
     .map((smt) => {
       const mySessions = weeklySessions.filter((s) => s.employeeId === smt.employeeId);
       const myCompleted = mySessions.filter((s) => s.sessionStatus === 'COMPLETED');
-      const mySuccess = myCompleted.filter((s) => s.transactionStatus === 'SUCCESS').length;
-      const myFail = myCompleted.filter((s) => s.transactionStatus === 'NO_TRANSACTION').length;
+      const mySuccessSessions = myCompleted.filter((s) => s.transactionStatus === 'SUCCESS');
+      const myFailSessions = myCompleted.filter((s) => s.transactionStatus === 'NO_TRANSACTION');
+      const mySuccess = mySuccessSessions.length;
+      const myFail = myFailSessions.length;
       const mySales = weeklyTransactions
         .filter((t) => t.employeeId === smt.employeeId)
         .reduce((sum, t) => sum + t.transactionValue, 0);
+      const myPendingVal = myFailSessions.reduce((sum, s) => sum + (s.pendingValue ?? 0), 0);
+      const myFpro = mySuccessSessions.reduce((sum, s) => sum + (s.fproCount ?? 0), 0);
+      const myComser = mySuccessSessions.reduce((sum, s) => sum + (s.comserValue ?? 0), 0);
+
+      const mtdSales = mtdByEmpId.get(smt.employeeId.toUpperCase());
+      const buddyShareOfMtdPct =
+        mtdSales && mtdSales.actualMtd > 0
+          ? Number(((mySales / mtdSales.actualMtd) * 100).toFixed(1))
+          : 0;
 
       const crPercent = calculateCrPercent(mySuccess, myCompleted.length);
       const avgTicket = mySuccess > 0 ? Math.round(mySales / mySuccess) : 0;
@@ -95,25 +139,29 @@ export function generateWeeklyInsights(params: {
 
       if (mySessions.length === 0) {
         archetype = 'Belum Ada Sesi Minggu Ini';
-        casualInsight = `Minggu ini ${firstName} belum kebagian sesi buddy tercatat. Begitu giliran di lantai mulai jalan, performa aktif buddy, nilai transaksi, dan CR bakal langsung kebaca di sini.`;
+        casualInsight = `Minggu ini ${firstName} belum kebagian sesi buddy tercatat.${
+          mtdSales
+            ? ` Di data SMT_SALES MTD, pencapaiannya ${formatIdr(mtdSales.actualMtd)} (${mtdSales.achievementPercent}% dari target ${formatIdr(mtdSales.targetMtd)}).`
+            : ' Begitu giliran di lantai mulai jalan, performa aktif buddy, nilai transaksi, Fpro & Comser bakal langsung kebaca di sini.'
+        }`;
       } else if (myCompleted.length === 0) {
         archetype = 'Lagi On-Duty di Lantai';
         casualInsight = `${firstName} sudah mulai ${mySessions.length} sesi buddy aktif di minggu ini dan lagi fokus mendampingi customer. Tinggal tunggu closing transaksinya masuk buat ngitung CR perdana minggu ini.`;
       } else if (crPercent >= 65 && mySales > 0) {
         archetype = 'Paling Gacor Closing';
-        casualInsight = `Mantap nih ${firstName}! Dari ${mySessions.length} kali buddy (${myCompleted.length} selesai), berhasil closing ${mySuccess} transaksi dengan CR tembus ${crPercent}% dan total omzet ${formatIdr(mySales)} (rata-rata ${formatIdr(avgTicket)}/nota). Ritme follow-up dan durasi ${formatDurationSeconds(avgDurationSeconds)} udah pas banget, tinggal dipertahanin!`;
+        casualInsight = `Mantap nih ${firstName}! Dari ${mySessions.length} kali buddy (${myCompleted.length} selesai), closing ${mySuccess} transaksi (CR ${crPercent}%) senilai ${formatIdr(mySales)}, Fpro ${myFpro}, Comser ${formatIdr(myComser)}.`;
       } else if (mySessions.length >= Math.max(2, avgBuddyTeam) && crPercent < 40) {
         archetype = 'Rajin Jemput Bola, Tinggal Asah Closing';
-        casualInsight = `Secara keaktifan, ${firstName} rajin banget ambil ${mySessions.length} sesi buddy minggu ini. Tapi dari ${myCompleted.length} sesi selesai, masih ada ${myFail} yang belum jadi transaksi sehingga CR ada di ${crPercent}% (omzet ${formatIdr(mySales)}). Coba gali kebutuhan customer lebih awal di 5 menit pertama biar makin banyak yang deal!`;
+        casualInsight = `${firstName} aktif ambil ${mySessions.length} sesi buddy minggu ini (${myFail} pending senilai ${formatIdr(myPendingVal)}, CR ${crPercent}%). Coba gali kebutuhan customer di 5 menit pertama biar makin banyak yang deal!`;
       } else if (mySales > 0 && avgTicket >= 10_000_000) {
         archetype = 'Spesialis High-Ticket Santai';
-        casualInsight = `${firstName} mainnya rapi: total ${mySessions.length} buddy dengan ${mySuccess} closing dan ${myFail} gagal (CR ${crPercent}%), tapi sekalinya pecah telur nilainya gede, tembus ${formatIdr(mySales)} (rata-rata ${formatIdr(avgTicket)}/transaksi). Durasi rata-rata ${formatDurationSeconds(avgDurationSeconds)} nunjukin pendekatan konsultatifnya jalan.`;
+        casualInsight = `${firstName} mainnya rapi: ${mySuccess} closing (rata-rata ${formatIdr(avgTicket)}/nota), Fpro ${myFpro}, Comser ${formatIdr(myComser)}, durasi ${formatDurationSeconds(avgDurationSeconds)}.`;
       } else if (myFail > mySuccess) {
         archetype = 'Perlu Evaluasi Pola Penawaran';
-        casualInsight = `Minggu ini ${firstName} ngalamin ${myFail} sesi tanpa transaksi dibanding ${mySuccess} yang berhasil dari ${myCompleted.length} sesi selesai (CR ${crPercent}%, nilai ${formatIdr(mySales)}). Boleh banget pairing sebentar bareng Lead SMT buat cari celah promo atau opsi cicilan yang lebih klik ke customer.`;
+        casualInsight = `Minggu ini ${firstName} punya ${myFail} pending (${formatIdr(myPendingVal)}) dibanding ${mySuccess} berhasil (CR ${crPercent}%). Boleh pairing bareng Lead SMT untuk evaluasi reason pending.`;
       } else {
         archetype = 'Konsisten & Stabil';
-        casualInsight = `Performa ${firstName} minggu ini cukup stabil dengan ${mySessions.length} buddy aktif, ${mySuccess} transaksi sukses dan ${myFail} belum closing (CR ${crPercent}%), ngumpulin omzet ${formatIdr(mySales)} dengan durasi rata-rata ${formatDurationSeconds(avgDurationSeconds)}. Tinggal naikin dikit volume buddy biar kontribusi mingguan makin kerasa.`;
+        casualInsight = `Performa ${firstName} stabil dengan ${mySessions.length} buddy, ${mySuccess} berhasil (${formatIdr(mySales)}), ${myFail} pending (${formatIdr(myPendingVal)}), Fpro ${myFpro}, dan Comser ${formatIdr(myComser)}.`;
       }
 
       return {
@@ -126,8 +174,14 @@ export function generateWeeklyInsights(params: {
         failCount: myFail,
         crPercent,
         totalSales: mySales,
+        successSalesValue: mySales,
+        failedPendingValue: myPendingVal,
+        totalFpro: myFpro,
+        totalComser: myComser,
         avgTicket,
         avgDurationSeconds,
+        mtdSales,
+        buddyShareOfMtdPct,
         archetype,
         casualInsight,
       };
@@ -136,14 +190,13 @@ export function generateWeeklyInsights(params: {
 
   let headlineSummary = '';
   if (weeklySessions.length === 0) {
-    headlineSummary = `Periode mingguan ${startDate} s/d ${endDate} belum memiliki catatan buddy. Mulai sesi buddy dari Panel SMT agar insight karakteristik tim muncul otomatis.`;
-  } else {
-    const topCr = [...smtInsights].sort((a, b) => b.crPercent - a.crPercent)[0];
-    headlineSummary = `Selama periode ${startDate} s/d ${endDate}, tim ngumpulin ${weeklySessions.length} total buddy (${successAll} berhasil transaksi, ${failAll} tanpa transaksi) dengan CR tim ${overallCr}% dan total penjualan ${formatIdr(totalSalesAll)}.${
-      topCr && topCr.completedBuddy > 0
-        ? ` CR tertinggi sementara dipegang ${topCr.smtName.split(' ')[0]} (${topCr.crPercent}%).`
-        : ''
+    headlineSummary = `Periode mingguan ${startDate} s/d ${endDate} belum memiliki catatan buddy.${
+      mtdTotalActual > 0
+        ? ` Data MTD SMT_SALES tercatat ${formatIdr(mtdTotalActual)} (${mtdAchievementPct}% dari target ${formatIdr(mtdTotalTarget)}).`
+        : ' Mulai sesi buddy dari Panel SMT agar insight performa mingguan tampil otomatis.'
     }`;
+  } else {
+    headlineSummary = `Periode ${startDate} s/d ${endDate}: ${weeklySessions.length} total buddy (${successAll} berhasil ${formatIdr(totalSalesAll)}, ${failAll} pending ${formatIdr(failedPendingAll)}), ${totalFproAll} Fpro, Comser ${formatIdr(totalComserAll)}, CR ${overallCr}%.`;
   }
 
   return {
@@ -155,6 +208,14 @@ export function generateWeeklyInsights(params: {
     failCount: failAll,
     overallCrPercent: overallCr,
     totalSales: totalSalesAll,
+    successSalesValue: totalSalesAll,
+    failedPendingValue: failedPendingAll,
+    totalFpro: totalFproAll,
+    totalComser: totalComserAll,
+    mtdTotalTarget,
+    mtdTotalActual,
+    mtdAchievementPct,
+    mtdUpdatedDate,
     headlineSummary,
     smtInsights,
   };

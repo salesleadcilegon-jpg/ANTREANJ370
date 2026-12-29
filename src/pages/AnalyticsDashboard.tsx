@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download, Printer, Sparkles, TrendingUp } from 'lucide-react';
+import { Download, Layers, Printer, Sparkles, TrendingUp } from 'lucide-react';
 import type { PublicQueueSnapshot } from '../types/buddyQueue';
 import { calculateCrPercent, generateWeeklyInsights } from '../utils/weeklyInsights';
 import { formatDurationSeconds, formatIdr } from '../utils/wibTime';
@@ -52,6 +52,7 @@ export function AnalyticsDashboard({
   const [smtFilter, setSmtFilter] = useState<string>(lockedEmployeeId ?? 'ALL');
   const [entranceFilter, setEntranceFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [showAllInsights, setShowAllInsights] = useState<boolean>(false);
   const effectiveSmtFilter = lockedEmployeeId ?? smtFilter;
 
   const smtLookup = useMemo(
@@ -120,6 +121,14 @@ export function AnalyticsDashboard({
     };
   }, [filteredSessions, filteredTransactions, snapshot]);
 
+  const scopedMtdSales = useMemo(() => {
+    const list = snapshot.smtSalesMtd ?? [];
+    if (!isPersonalMode || !lockedEmployeeId) return list;
+    return list.filter(
+      (r) => r.employeeId.toUpperCase() === lockedEmployeeId.toUpperCase(),
+    );
+  }, [snapshot.smtSalesMtd, isPersonalMode, lockedEmployeeId]);
+
   // Weekly Casual Insights (computed strictly from recorded data in the 7-day rolling window)
   const weeklyInsights = useMemo(
     () =>
@@ -133,9 +142,97 @@ export function AnalyticsDashboard({
         transactions: isPersonalMode
           ? snapshot.allTransactions.filter((t) => t.employeeId === lockedEmployeeId)
           : snapshot.allTransactions,
+        smtSalesMtd: scopedMtdSales,
       }),
-    [snapshot.smtMaster, snapshot.allSessions, snapshot.allTransactions, isPersonalMode, lockedEmployeeId],
+    [
+      snapshot.smtMaster,
+      snapshot.allSessions,
+      snapshot.allTransactions,
+      scopedMtdSales,
+      isPersonalMode,
+      lockedEmployeeId,
+    ],
   );
+
+  // Merge Weekly Buddy vs SMT_SALES MTD (columns G-T) for grouped BarChart & table
+  const mtdCompareRows = useMemo(() => {
+    const weeklyByEmp = new Map(
+      weeklyInsights.smtInsights.map((i) => [i.employeeId.toUpperCase(), i]),
+    );
+    const seen = new Set<string>();
+    const rows: Array<{
+      employeeId: string;
+      smtName: string;
+      shortName: string;
+      category: string;
+      targetMtd: number;
+      actualMtd: number;
+      gap: number;
+      achievementPercent: number;
+      buddySales: number;
+      buddyCount: number;
+      buddySharePct: number;
+      targetMillion: number;
+      actualMillion: number;
+      buddyMillion: number;
+      updatedDate: string;
+      deptBreakdown: Array<{ dept: string; sales: number }>;
+    }> = [];
+
+    for (const mtd of scopedMtdSales) {
+      const key = mtd.employeeId.toUpperCase();
+      seen.add(key);
+      const w = weeklyByEmp.get(key);
+      const buddySales = w?.successSalesValue ?? 0;
+      const sharePct =
+        mtd.actualMtd > 0 ? Number(((buddySales / mtd.actualMtd) * 100).toFixed(1)) : 0;
+      rows.push({
+        employeeId: mtd.employeeId,
+        smtName: mtd.smtName,
+        shortName: mtd.smtName.split(' ')[0] || mtd.employeeId,
+        category: mtd.category || 'AVERAGE',
+        targetMtd: mtd.targetMtd,
+        actualMtd: mtd.actualMtd,
+        gap: mtd.gap,
+        achievementPercent: mtd.achievementPercent,
+        buddySales,
+        buddyCount: w?.totalBuddy ?? 0,
+        buddySharePct: sharePct,
+        targetMillion: Number((mtd.targetMtd / 1_000_000).toFixed(2)),
+        actualMillion: Number((mtd.actualMtd / 1_000_000).toFixed(2)),
+        buddyMillion: Number((buddySales / 1_000_000).toFixed(2)),
+        updatedDate: mtd.updatedDate,
+        deptBreakdown: mtd.deptBreakdown ?? [],
+      });
+    }
+
+    // Include active SMTs that already have Buddy sales even if not yet listed in SMT_SALES
+    for (const w of weeklyInsights.smtInsights) {
+      const key = w.employeeId.toUpperCase();
+      if (seen.has(key)) continue;
+      if (w.totalBuddy === 0 && scopedMtdSales.length > 0) continue;
+      rows.push({
+        employeeId: w.employeeId,
+        smtName: w.smtName,
+        shortName: w.smtName.split(' ')[0] || w.employeeId,
+        category: 'BELUM SYNC',
+        targetMtd: 0,
+        actualMtd: 0,
+        gap: 0,
+        achievementPercent: 0,
+        buddySales: w.successSalesValue,
+        buddyCount: w.totalBuddy,
+        buddySharePct: 0,
+        targetMillion: 0,
+        actualMillion: 0,
+        buddyMillion: Number((w.successSalesValue / 1_000_000).toFixed(2)),
+        updatedDate: weeklyInsights.mtdUpdatedDate,
+        deptBreakdown: [],
+      });
+    }
+
+    return rows.sort((a, b) => b.actualMtd - a.actualMtd || b.buddySales - a.buddySales);
+  }, [scopedMtdSales, weeklyInsights]);
 
   // Per-SMT aggregated data for charts including CR%
   const smtChartData = useMemo(() => {
@@ -254,13 +351,17 @@ export function AnalyticsDashboard({
       'Session_Status',
       'Transaction_Status',
       'Transaction_Value_IDR',
+      'Fpro_Count',
+      'Comser_Value',
+      'Pending_Value',
+      'Pending_Reason',
     ];
     const rows = filteredSessions.map((s) => [
       s.sessionId,
       s.date,
       s.employeeId,
-      `"${s.smtName}"`,
-      `"${s.entrance}"`,
+      `"${s.smtName.replace(/"/g, '""')}"`,
+      `"${s.entrance.replace(/"/g, '""')}"`,
       s.standbySlot,
       s.startTime,
       s.endTime ?? '',
@@ -268,6 +369,10 @@ export function AnalyticsDashboard({
       s.sessionStatus,
       s.transactionStatus,
       s.transactionValue,
+      s.fproCount ?? 0,
+      s.comserValue ?? 0,
+      s.pendingValue ?? 0,
+      `"${String(s.pendingReason ?? '').replace(/"/g, '""')}"`,
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -451,13 +556,15 @@ export function AnalyticsDashboard({
       </div>
 
       {/* WEEKLY CASUAL INSIGHTS SECTION */}
-      <section className="rounded-3xl glass-panel p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#233A2B]/14">
+      <section className="rounded-3xl glass-panel p-5 sm:p-6 space-y-5">
+        <div className="space-y-4 pb-4 border-b border-[#233A2B]/14">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF3B1A]">
-              <Sparkles className="w-4 h-4" />
-              Weekly Insight Karakteristik SMT ({weeklyInsights.windowStartDate} s/d{' '}
-              {weeklyInsights.windowEndDate})
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>
+                Weekly Insight Mingguan ({weeklyInsights.windowStartDate} s/d{' '}
+                {weeklyInsights.windowEndDate})
+              </span>
             </div>
             <h2 className="text-xl font-bold text-[#233A2B] mt-1">
               {isPersonalMode ? 'Rangkuman Santai Minggu Ini' : 'Rangkuman Santai Tim Minggu Ini'}
@@ -467,36 +574,66 @@ export function AnalyticsDashboard({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
-            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#233A2B]/60">Buddy 7 Hari</div>
-              <div className="font-mono-tabular font-bold text-base text-[#233A2B]">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[#233A2B]/65">Total Buddy</div>
+              <div className="font-mono-tabular font-bold text-lg text-[#233A2B] mt-0.5">
                 {weeklyInsights.totalBuddy}
               </div>
-            </div>
-            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#233A2B]/60">Berhasil</div>
-              <div className="font-mono-tabular font-bold text-base text-[#233A2B]">
-                {weeklyInsights.successCount}
+              <div className="text-[10px] font-mono-tabular text-[#233A2B]/55">
+                {weeklyInsights.successCount} deal · {weeklyInsights.failCount} pending
               </div>
             </div>
-            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2 text-center">
-              <div className="text-[11px] text-[#233A2B]/60">Gagal</div>
-              <div className="font-mono-tabular font-bold text-base text-[#FF3B1A]">
-                {weeklyInsights.failCount}
+
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[#233A2B]/65">Value Berhasil</div>
+              <div className="font-mono-tabular font-bold text-base text-[#233A2B] mt-0.5 truncate">
+                {formatIdr(weeklyInsights.successSalesValue)}
               </div>
+              <div className="text-[10px] text-[#233A2B]/55">Buddy closing</div>
             </div>
-            <div className="rounded-xl bg-[#233A2B] border border-[#233A2B] px-3 py-2 text-center">
-              <div className="text-[11px] text-[#EADBBF]/75">CR Mingguan</div>
-              <div className="font-mono-tabular font-bold text-base text-[#FF3B1A]">
+
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[#233A2B]/65">Value Pending</div>
+              <div className="font-mono-tabular font-bold text-base text-[#FF3B1A] mt-0.5 truncate">
+                {formatIdr(weeklyInsights.failedPendingValue)}
+              </div>
+              <div className="text-[10px] text-[#233A2B]/55">Belum / tidak deal</div>
+            </div>
+
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[#233A2B]/65">Total Fpro</div>
+              <div className="font-mono-tabular font-bold text-lg text-[#233A2B] mt-0.5">
+                {weeklyInsights.totalFpro}
+              </div>
+              <div className="text-[10px] text-[#233A2B]/55">Unit terjual</div>
+            </div>
+
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[#233A2B]/65">Total Comser</div>
+              <div className="font-mono-tabular font-bold text-base text-[#233A2B] mt-0.5 truncate">
+                {formatIdr(weeklyInsights.totalComser)}
+              </div>
+              <div className="text-[10px] text-[#233A2B]/55">Nilai comser</div>
+            </div>
+
+            <div className="rounded-xl bg-[#233A2B] border border-[#233A2B] px-3 py-2.5">
+              <div className="text-[11px] font-medium text-[#EADBBF]/75">CR Mingguan</div>
+              <div className="font-mono-tabular font-bold text-lg text-[#FF3B1A] mt-0.5">
                 {weeklyInsights.overallCrPercent}%
+              </div>
+              <div className="text-[10px] font-mono-tabular text-[#EADBBF]/65">
+                {weeklyInsights.completedBuddy} sesi selesai
               </div>
             </div>
           </div>
         </div>
 
-        <div className={`grid grid-cols-1 ${isPersonalMode ? '' : 'md:grid-cols-2'} gap-4`}>
-          {weeklyInsights.smtInsights.map((item) => {
+        <div className={`grid grid-cols-1 ${isPersonalMode ? '' : 'md:grid-cols-2 lg:grid-cols-3'} gap-4`}>
+          {(showAllInsights || isPersonalMode
+            ? weeklyInsights.smtInsights
+            : weeklyInsights.smtInsights.slice(0, 6)
+          ).map((item) => {
             const master = smtLookup.get(item.employeeId);
             return (
               <div
@@ -533,26 +670,234 @@ export function AnalyticsDashboard({
                   {item.casualInsight}
                 </p>
 
-                <div className="grid grid-cols-4 gap-2 pt-2.5 border-t border-[#233A2B]/10 text-[11px] font-mono-tabular">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2.5 border-t border-[#233A2B]/10 text-[11px] font-mono-tabular">
                   <div>
-                    <span className="text-[#233A2B]/55 block">Aktif Buddy</span>
+                    <span className="text-[#233A2B]/55 block">Buddy</span>
                     <span className="font-bold text-[#233A2B]">{item.totalBuddy}x</span>
                   </div>
                   <div>
-                    <span className="text-[#233A2B]/55 block">Berhasil / Gagal</span>
-                    <span className="font-bold text-[#233A2B]">{item.successCount}</span>
-                    <span className="text-[#233A2B]/45"> / </span>
-                    <span className="font-bold text-[#FF3B1A]">{item.failCount}</span>
+                    <span className="text-[#233A2B]/55 block">Berhasil</span>
+                    <span className="font-bold text-[#233A2B] truncate block">
+                      {formatIdr(item.successSalesValue)}
+                    </span>
                   </div>
-                  <div className="col-span-2 text-right">
-                    <span className="text-[#233A2B]/55 block">Value Transaksi</span>
-                    <span className="font-bold text-[#233A2B]">{formatIdr(item.totalSales)}</span>
+                  <div>
+                    <span className="text-[#233A2B]/55 block">Pending</span>
+                    <span className="font-bold text-[#FF3B1A] truncate block">
+                      {formatIdr(item.failedPendingValue)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#233A2B]/55 block">Fpro</span>
+                    <span className="font-bold text-[#233A2B]">{item.totalFpro}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#233A2B]/55 block">Comser</span>
+                    <span className="font-bold text-[#233A2B] truncate block">
+                      {formatIdr(item.totalComser)}
+                    </span>
                   </div>
                 </div>
               </div>
             );
           })}
         </div>
+
+        {!isPersonalMode && weeklyInsights.smtInsights.length > 6 && (
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setShowAllInsights((v) => !v)}
+              className="px-4 py-2 rounded-xl border border-[#233A2B]/20 bg-white/80 hover:border-[#FF3B1A] text-xs font-bold text-[#233A2B] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {showAllInsights
+                ? 'Tampilkan Ringkas (6 SMT)'
+                : `Tampilkan Semua (${weeklyInsights.smtInsights.length} SMT)`}
+            </button>
+          </div>
+        )}
+      </section>
+
+      {/* BUDDY MINGGUAN VS PENCAPAIAN MTD (SMT_SALES KOLOM G–T) */}
+      <section className="rounded-3xl glass-panel p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#233A2B]/14">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF3B1A]">
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>Komparasi Buddy vs MTD · Sheet SMT_SALES (Kolom G–T)</span>
+            </div>
+            <h2 className="text-xl font-bold text-[#233A2B] mt-1">
+              {isPersonalMode
+                ? 'Kontribusi Buddy ke Pencapaian MTD Saya'
+                : 'Perbandingan Buddy Mingguan & Pencapaian MTD Tim'}
+            </h2>
+            <p className="text-xs text-[#233A2B]/70 mt-1">
+              Membandingkan value transaksi Buddy 7 hari terakhir terhadap Target, Actual MTD, Kategori (kolom G), dan rincian departemen (kolom Q–T).
+              {weeklyInsights.mtdUpdatedDate ? ` · Update sheet: ${weeklyInsights.mtdUpdatedDate}` : ''}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 shrink-0 w-full sm:w-auto">
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2">
+              <div className="text-[10px] font-medium text-[#233A2B]/60">Target MTD</div>
+              <div className="font-mono-tabular font-bold text-sm text-[#233A2B]">
+                {formatIdr(weeklyInsights.mtdTotalTarget)}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/85 border border-[#233A2B]/14 px-3 py-2">
+              <div className="text-[10px] font-medium text-[#233A2B]/60">Actual MTD</div>
+              <div className="font-mono-tabular font-bold text-sm text-[#233A2B]">
+                {formatIdr(weeklyInsights.mtdTotalActual)}
+              </div>
+            </div>
+            <div className="col-span-2 sm:col-span-1 rounded-xl bg-[#233A2B] px-3 py-2">
+              <div className="text-[10px] font-medium text-[#EADBBF]/75">% Ach MTD</div>
+              <div className="font-mono-tabular font-bold text-sm text-[#FF3B1A]">
+                {weeklyInsights.mtdAchievementPct}%
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {scopedMtdSales.length === 0 ? (
+          <div className="rounded-2xl bg-white/75 border border-[#233A2B]/12 p-6 text-center text-xs text-[#233A2B]/75">
+            Data sheet <span className="font-mono-tabular font-bold">SMT_SALES (Kolom G–T)</span> belum tersedia. Buka panel Admin lalu jalankan sinkronisasi Google Sheets agar komparasi MTD tampil di sini.
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Grouped Comparison Chart */}
+            <div className="rounded-2xl bg-white/75 border border-[#233A2B]/12 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-bold text-[#233A2B] uppercase tracking-wider">
+                  Target MTD vs Actual MTD vs Buddy Minggu Ini (Juta Rp)
+                </h3>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-[#233A2B]/75">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-[#B9A787]" />
+                    Target MTD
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-[#233A2B]" />
+                    Actual MTD
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm bg-[#FF3B1A]" />
+                    Buddy 7 Hari
+                  </span>
+                </div>
+              </div>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={mtdCompareRows.slice(0, 12)}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(35,58,43,0.14)" />
+                    <XAxis dataKey="shortName" stroke="#233A2B" fontSize={11} />
+                    <YAxis stroke="#233A2B" fontSize={11} />
+                    <Tooltip contentStyle={TOOLTIP_STYLE} />
+                    <Bar
+                      dataKey="targetMillion"
+                      name="Target MTD (Juta Rp)"
+                      fill="#B9A787"
+                      radius={[4, 4, 0, 0]}
+                      isAnimationActive={false}
+                    />
+                    <Bar
+                      dataKey="actualMillion"
+                      name="Actual MTD (Juta Rp)"
+                      fill="#233A2B"
+                      radius={[4, 4, 0, 0]}
+                      isAnimationActive={false}
+                    />
+                    <Bar
+                      dataKey="buddyMillion"
+                      name="Buddy 7 Hari (Juta Rp)"
+                      fill="#FF3B1A"
+                      radius={[4, 4, 0, 0]}
+                      isAnimationActive={false}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Detailed MTD Comparison Table with Dept Breakdown (Q-T) */}
+            <div className="overflow-x-auto rounded-2xl border border-[#233A2B]/14 bg-white/80">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#233A2B]/14 text-[#233A2B]/75 bg-[#EADBBF]/75">
+                    <th className="py-3 px-3.5 font-semibold whitespace-nowrap">SMT</th>
+                    <th className="py-3 px-3 font-semibold whitespace-nowrap">Kategori (G)</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">Target MTD</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">Actual MTD</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">Gap</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">% Ach</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">Buddy 7 Hari</th>
+                    <th className="py-3 px-3 font-semibold text-right whitespace-nowrap">Share</th>
+                    <th className="py-3 px-3.5 font-semibold whitespace-nowrap">Dept (Q–T)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#233A2B]/10">
+                  {mtdCompareRows.map((row) => (
+                    <tr key={row.employeeId} className="hover:bg-[#FAF4E9]">
+                      <td className="py-2.5 px-3.5 font-semibold text-[#233A2B] whitespace-nowrap">
+                        <div>{row.smtName}</div>
+                        <div className="text-[10px] font-mono-tabular text-[#233A2B]/55">
+                          {row.employeeId}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span
+                          className={`font-mono-tabular text-[11px] font-bold ${
+                            row.category === 'STAR'
+                              ? 'text-[#FF3B1A]'
+                              : 'text-[#233A2B]/75'
+                          }`}
+                        >
+                          {row.category}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular text-[#233A2B]/80 whitespace-nowrap">
+                        {formatIdr(row.targetMtd)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-bold text-[#233A2B] whitespace-nowrap">
+                        {formatIdr(row.actualMtd)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right font-mono-tabular font-semibold whitespace-nowrap ${
+                          row.gap >= 0 ? 'text-[#233A2B]' : 'text-[#B8250D]'
+                        }`}
+                      >
+                        {formatIdr(row.gap)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-bold text-[#233A2B] whitespace-nowrap">
+                        {row.achievementPercent}%
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-bold text-[#FF3B1A] whitespace-nowrap">
+                        {row.buddySales > 0 ? formatIdr(row.buddySales) : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular text-[#233A2B]/80 whitespace-nowrap">
+                        {row.buddySharePct > 0 ? `${row.buddySharePct}%` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-[11px] text-[#233A2B]/80 min-w-[160px]">
+                        {row.deptBreakdown.length > 0 ? (
+                          <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono-tabular">
+                            {row.deptBreakdown.slice(0, 3).map((d) => (
+                              <span key={d.dept} className="whitespace-nowrap">
+                                <strong className="text-[#233A2B]">{d.dept}</strong>{' '}
+                                {formatIdr(d.sales)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[#233A2B]/40">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 6 Analytics Charts */}
@@ -741,7 +1086,7 @@ export function AnalyticsDashboard({
                 <th className="py-3 px-4 font-semibold">Slot / Entrance</th>
                 <th className="py-3 px-4 font-semibold">Durasi</th>
                 <th className="py-3 px-4 font-semibold">Status</th>
-                <th className="py-3 px-4 font-semibold text-right">Nilai Transaksi</th>
+                <th className="py-3 px-4 font-semibold text-right">Nilai &amp; Detail</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#233A2B]/10">
@@ -788,11 +1133,35 @@ export function AnalyticsDashboard({
                             ? 'Aktif'
                             : s.sessionStatus === 'CANCELLED'
                               ? 'Dibatalkan'
-                              : 'Gagal Transaksi'}
+                              : 'Pending'}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right font-mono-tabular font-bold text-[#233A2B]">
-                      {s.transactionValue > 0 ? formatIdr(s.transactionValue) : '—'}
+                    <td className="py-3 px-4 text-right font-mono-tabular">
+                      {s.transactionStatus === 'SUCCESS' ? (
+                        <div>
+                          <div className="font-bold text-[#233A2B]">
+                            {s.transactionValue > 0 ? formatIdr(s.transactionValue) : '—'}
+                          </div>
+                          {((s.fproCount ?? 0) > 0 || (s.comserValue ?? 0) > 0) && (
+                            <div className="text-[11px] text-[#233A2B]/65">
+                              Fpro {s.fproCount ?? 0} · Comser {formatIdr(s.comserValue ?? 0)}
+                            </div>
+                          )}
+                        </div>
+                      ) : s.transactionStatus === 'NO_TRANSACTION' ? (
+                        <div>
+                          <div className="font-bold text-[#FF3B1A]">
+                            {(s.pendingValue ?? 0) > 0 ? formatIdr(s.pendingValue ?? 0) : 'Pending'}
+                          </div>
+                          {s.pendingReason && (
+                            <div className="text-[11px] text-[#233A2B]/65 truncate max-w-[200px] ml-auto">
+                              {s.pendingReason}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[#233A2B]/45">—</span>
+                      )}
                     </td>
                   </tr>
                 ))

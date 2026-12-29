@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import {
   getWaitingQueue,
   moveQueueEntry,
   registerSmtToQueue,
+  selectNextAvailableSlot,
   startBuddySession,
   togglePauseSmt,
 } from '../shared/queueLogic';
@@ -22,6 +24,12 @@ import {
   sanitizeRadiusMeters,
 } from '../utils/geofence';
 import { normalizePhotoUrl } from '../utils/photoUrl';
+import {
+  formatNextQueueReminderMessage,
+  formatOtpMessage,
+  maskWhatsappNumber,
+  normalizeWhatsappNumber,
+} from '../utils/whatsapp';
 import { getWibParts, isPastClosingWib } from '../utils/wibTime';
 import {
   authenticateRoles,
@@ -44,6 +52,7 @@ import {
 } from './sheetsAdapter';
 import { attachRealtimeClient, broadcastSnapshotUpdate } from './realtimeHub';
 import { synthesizeVoiceStudioAnnouncement } from './ttsStudio';
+import { dispatchWhatsAppReminder, isWhatsAppGatewayConfigured } from './whatsappService';
 import { generateBuddyQueueXlsx } from './xlsxGenerator';
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -141,9 +150,14 @@ export function buildPublicSnapshot(
   const todaySessions = db.buddySessions.filter((s) => s.date === opDate);
   const todayTransactions = db.transactions.filter((t) => t.date === opDate);
 
+  const reminderLogs = (db.reminderLogs ?? []).slice(0, 40);
   return {
     settings: db.settings,
     smtMaster: db.smtMaster,
+    reminderAccount: db.reminderAccount,
+    reminderLogs,
+    smtSalesMtd: db.smtSalesMtd ?? [],
+    waGatewayConfigured: isWhatsAppGatewayConfigured(),
     waitingQueue,
     pausedQueue,
     frozenQueue,
@@ -155,6 +169,7 @@ export function buildPublicSnapshot(
     dailyReports: db.dailyReports,
     auditLog: includeAudit ? db.auditLog : [],
     latestAnnouncement: db.announcements[0] ?? null,
+    latestReminder: reminderLogs[0] ?? null,
     serverTimeWib: wib.time,
     serverDateWib: wib.date,
     isClosingTimePassed: isPastClosingWib(now, db.settings.closingTimeWib),
@@ -243,9 +258,124 @@ export function createApiHandler(): ApiRequestHandler {
           adminClaimed,
           hasEnvAdmin,
           claimedSmtIds: Object.keys(env.credentials.smtPinHashes),
+          waGatewayConfigured: isWhatsAppGatewayConfigured(),
+          reminderAccount: env.db.reminderAccount,
           user: user
             ? { role: user.role, displayName: user.displayName, employeeId: user.employeeId }
             : { role: 'DISPLAY', displayName: 'Public 3D Display' },
+        });
+        return;
+      }
+
+      // Request auto-generated 6-digit OTP sent to SMT WhatsApp (SMT_MASTER column G)
+      if (method === 'POST' && pathname === '/api/auth/request-otp') {
+        const body = await readJsonBody(req);
+        const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim().toUpperCase() : '';
+        const latitude = Number(body.latitude);
+        const longitude = Number(body.longitude);
+        const accuracyMeters =
+          body.accuracyMeters !== undefined && Number.isFinite(Number(body.accuracyMeters))
+            ? Math.round(Number(body.accuracyMeters))
+            : undefined;
+
+        const env = await readEnvelope();
+        const smt = env.db.smtMaster.find(
+          (s) => s.employeeId === employeeId && s.activeStatus === 'ACTIVE',
+        );
+        if (!smt) {
+          sendJson(res, 404, { ok: false, error: 'Akun SMT aktif tidak ditemukan di SMT_MASTER.' });
+          return;
+        }
+
+        const geo = evaluateStoreGeofence(
+          latitude,
+          longitude,
+          env.db.settings.storeLatitude,
+          env.db.settings.storeLongitude,
+          env.db.settings.checkInRadiusMeters,
+        );
+        if (!geo.validCoordinates) {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'GPS_REQUIRED',
+            error: `Ambil lokasi GPS terlebih dahulu di area ${env.db.settings.storeName} sebelum meminta kode OTP.`,
+          });
+          return;
+        }
+        if (!geo.withinRadius) {
+          sendJson(res, 403, {
+            ok: false,
+            code: 'OUT_OF_RANGE',
+            distanceMeters: geo.distanceMeters,
+            radiusMeters: geo.radiusMeters,
+            error: `Lokasi di luar radius: Anda berjarak ${geo.distanceMeters} m dari ${env.db.settings.storeName} (maks ${geo.radiusMeters} m).`,
+          });
+          return;
+        }
+
+        const targetWa = normalizeWhatsappNumber(smt.whatsappNumber);
+        if (!targetWa) {
+          sendJson(res, 400, {
+            ok: false,
+            code: 'MISSING_WHATSAPP',
+            error: `Nomor WhatsApp untuk ${smt.smtName} belum diisi di sheet SMT_MASTER kolom G. Minta Admin melengkapi nomor WA terlebih dahulu.`,
+          });
+          return;
+        }
+
+        const otpCode = String(crypto.randomInt(100000, 1000000));
+        const expiresInSeconds = 300;
+        const message = formatOtpMessage({
+          storeName: env.db.settings.storeName,
+          smtName: smt.smtName,
+          employeeId: smt.employeeId,
+          otpCode,
+          expiresMinutes: 5,
+        });
+
+        const gatewayConfigured = isWhatsAppGatewayConfigured();
+        const waLog = await dispatchWhatsAppReminder({
+          type: 'OTP_LOGIN',
+          sender: env.db.reminderAccount,
+          recipientEmployeeId: smt.employeeId,
+          recipientName: smt.smtName,
+          recipientWhatsapp: targetWa,
+          message,
+        });
+
+        await mutateEnvelope(async (curr) => {
+          if (!curr.credentials.smtOtpChallenges) {
+            curr.credentials.smtOtpChallenges = {};
+          }
+          curr.credentials.smtOtpChallenges[smt.employeeId] = {
+            codeHash: hashPasscode(otpCode),
+            expiresAtMs: Date.now() + expiresInSeconds * 1000,
+            latitude,
+            longitude,
+            accuracyMeters,
+          };
+          if (!Array.isArray(curr.db.reminderLogs)) curr.db.reminderLogs = [];
+          curr.db.reminderLogs.unshift(waLog);
+          if (curr.db.reminderLogs.length > 100) curr.db.reminderLogs.length = 100;
+          curr.db.stateVersion += 1;
+          return { envelope: curr, changed: true, result: true };
+        });
+
+        sendJson(res, 200, {
+          ok: true,
+          maskedPhone: maskWhatsappNumber(targetWa),
+          deliveryStatus: waLog.status,
+          deliveryMode: gatewayConfigured ? 'AUTO_GATEWAY' : 'MANUAL_WA_LINK',
+          provider: waLog.provider,
+          waLink: waLog.waLink,
+          expiresInSeconds,
+          message:
+            waLog.status === 'SENT'
+              ? `Kode OTP 6 digit telah dikirim otomatis ke WhatsApp ${maskWhatsappNumber(targetWa)}.`
+              : waLog.status === 'PENDING_MANUAL'
+                ? `Gateway WA otomatis belum disetel (Mode Uji). Gunakan kode di bawah atau klik kirim via WhatsApp ke ${maskWhatsappNumber(targetWa)}.`
+                : `Pengiriman otomatis gagal (${waLog.error || 'cek gateway'}). Gunakan tautan wa.me manual.`,
+          previewOtp: gatewayConfigured ? undefined : otpCode,
         });
         return;
       }
@@ -346,8 +476,14 @@ export function createApiHandler(): ApiRequestHandler {
             sendJson(res, 404, { ok: false, error: 'SMT tidak ditemukan atau tidak aktif.' });
             return;
           }
-          if (passcode.length < 4) {
-            sendJson(res, 400, { ok: false, error: 'PIN SMT minimal 4 karakter.' });
+
+          const otpCode = (typeof body.otpCode === 'string' ? body.otpCode.trim() : passcode).replace(/\s+/g, '');
+          if (!/^\d{6}$/.test(otpCode)) {
+            sendJson(res, 400, {
+              ok: false,
+              code: 'OTP_REQUIRED',
+              error: 'Masukkan kode OTP 6 digit yang dikirim ke WhatsApp Anda.',
+            });
             return;
           }
 
@@ -400,16 +536,43 @@ export function createApiHandler(): ApiRequestHandler {
               };
 
           const loginOut = await mutateEnvelope<SmtLoginResult>(async (curr) => {
-            const existingHash = curr.credentials.smtPinHashes[smt.employeeId];
-            if (!existingHash) {
-              curr.credentials.smtPinHashes[smt.employeeId] = hashPasscode(passcode);
-            } else if (!verifyPasscodeHash(passcode, existingHash)) {
+            const challenge = curr.credentials.smtOtpChallenges?.[smt.employeeId];
+            if (!challenge) {
               return {
                 envelope: curr,
                 changed: false,
-                result: { ok: false, status: 401, error: 'PIN SMT tidak valid.' },
+                result: {
+                  ok: false,
+                  status: 401,
+                  error: 'Belum ada kode OTP aktif. Klik "Kirim Kode OTP WhatsApp" terlebih dahulu.',
+                },
               };
             }
+            if (Date.now() > challenge.expiresAtMs) {
+              delete curr.credentials.smtOtpChallenges![smt.employeeId];
+              return {
+                envelope: curr,
+                changed: true,
+                result: {
+                  ok: false,
+                  status: 401,
+                  error: 'Kode OTP sudah kedaluwarsa (lebih dari 5 menit). Minta kode OTP baru.',
+                },
+              };
+            }
+            if (!verifyPasscodeHash(otpCode, challenge.codeHash)) {
+              return {
+                envelope: curr,
+                changed: false,
+                result: {
+                  ok: false,
+                  status: 401,
+                  error: 'Kode OTP 6 digit tidak sesuai. Periksa kembali pesan WhatsApp Anda.',
+                },
+              };
+            }
+            // Clear OTP challenge once verified
+            delete curr.credentials.smtOtpChallenges![smt.employeeId];
 
             const wib = getWibParts(new Date());
             const opDate = curr.db.settings.operationalDate;
@@ -455,7 +618,7 @@ export function createApiHandler(): ApiRequestHandler {
             if (!mutation.ok || !mutation.data) {
               return {
                 envelope: curr,
-                changed: !existingHash,
+                changed: true,
                 result: {
                   ok: true,
                   alreadyQueued: false,
@@ -635,6 +798,7 @@ export function createApiHandler(): ApiRequestHandler {
             employeeId,
             actor: authUser.employeeId ?? authUser.displayName ?? 'OPERATOR',
             opId,
+            allowAdminOverride: authUser.role === 'ADMIN',
           });
           env.db = mutation.db;
           return {
@@ -654,14 +818,47 @@ export function createApiHandler(): ApiRequestHandler {
           return;
         }
 
+        let latestReminder = null;
+        let finalDb = out.db;
+        if (!out.idempotentReplay && out.nextWaitingSmt && out.nextTargetSlot) {
+          const nextProfile = out.db.smtMaster.find(
+            (s) => s.employeeId === out.nextWaitingSmt!.employeeId,
+          );
+          const message = formatNextQueueReminderMessage({
+            storeName: out.db.settings.storeName,
+            nextSmtName: out.nextWaitingSmt.smtName,
+            nextEmployeeId: out.nextWaitingSmt.employeeId,
+            standbySlot: out.nextTargetSlot.slotCode,
+            entranceName: out.nextTargetSlot.entranceName,
+            previousSmtName: out.data?.smtName,
+          });
+          latestReminder = await dispatchWhatsAppReminder({
+            type: 'NEXT_QUEUE',
+            sender: out.db.reminderAccount,
+            recipientEmployeeId: out.nextWaitingSmt.employeeId,
+            recipientName: out.nextWaitingSmt.smtName,
+            recipientWhatsapp: nextProfile?.whatsappNumber ?? '',
+            standbySlot: out.nextTargetSlot.slotCode,
+            message,
+          });
+          finalDb = await mutateEnvelope(async (env) => {
+            if (!Array.isArray(env.db.reminderLogs)) env.db.reminderLogs = [];
+            env.db.reminderLogs.unshift(latestReminder!);
+            if (env.db.reminderLogs.length > 100) env.db.reminderLogs.length = 100;
+            env.db.stateVersion += 1;
+            return { envelope: env, changed: true, result: env.db };
+          });
+        }
+
         if (!out.idempotentReplay) {
-          broadcastSnapshotUpdate(buildPublicSnapshot(out.db, false));
+          broadcastSnapshotUpdate(buildPublicSnapshot(finalDb, false));
         }
         sendJson(res, 200, {
           ok: true,
           idempotentReplay: Boolean(out.idempotentReplay),
           session: out.data,
-          snapshot: buildPublicSnapshot(out.db, authUser.role === 'ADMIN'),
+          reminder: latestReminder,
+          snapshot: buildPublicSnapshot(finalDb, authUser.role === 'ADMIN'),
         });
         return;
       }
@@ -675,6 +872,10 @@ export function createApiHandler(): ApiRequestHandler {
         const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
         const outcome = body.outcome;
         const transactionValue = Number(body.transactionValue ?? 0);
+        const fproCount = body.fproCount !== undefined ? Number(body.fproCount) : 0;
+        const comserValue = body.comserValue !== undefined ? Number(body.comserValue) : 0;
+        const pendingValue = body.pendingValue !== undefined ? Number(body.pendingValue) : 0;
+        const pendingReason = typeof body.pendingReason === 'string' ? body.pendingReason.trim() : '';
         const opId = typeof body.opId === 'string' ? body.opId.trim() : undefined;
 
         if (!sessionId || (outcome !== 'SUCCESS' && outcome !== 'NO_TRANSACTION')) {
@@ -705,6 +906,10 @@ export function createApiHandler(): ApiRequestHandler {
             sessionId,
             outcome,
             transactionValue,
+            fproCount,
+            comserValue,
+            pendingValue,
+            pendingReason,
             actor: authUser.employeeId ?? authUser.displayName ?? 'OPERATOR',
             opId,
           });
@@ -1090,6 +1295,7 @@ export function createApiHandler(): ApiRequestHandler {
                 ? smtInput.role
                 : 'SMT',
             specialty: smtInput.specialty?.trim() || 'Sales Marketing Team',
+            whatsappNumber: normalizeWhatsappNumber(smtInput.whatsappNumber) || '',
           };
 
           const prevText =
@@ -1181,31 +1387,12 @@ export function createApiHandler(): ApiRequestHandler {
             }
           }
 
-          // Register any newly added ACTIVE SMT into the tail of today's queue if store is OPEN
-          if (env.db.settings.systemStatus === 'OPEN') {
-            const alreadyInQueueOrActive = new Set([
-              ...env.db.dailyQueue
-                .filter((q) => q.date === opDate && (q.queueStatus === 'WAITING' || q.queueStatus === 'PAUSED' || q.queueStatus === 'BUDDY'))
-                .map((q) => q.employeeId),
-              ...env.db.buddySessions
-                .filter((s) => s.date === opDate && s.sessionStatus === 'ACTIVE')
-                .map((s) => s.employeeId),
-            ]);
-            for (const rec of pulled.records) {
-              if (rec.activeStatus === 'ACTIVE' && !alreadyInQueueOrActive.has(rec.employeeId)) {
-                env.db = registerSmtToQueue(env.db, {
-                  employeeId: rec.employeeId,
-                  actor: 'GOOGLE_SHEETS_SYNC',
-                }).db;
-              }
-            }
-          }
-
+          // Queue stays login-driven — never auto-enqueue everyone on SMT_MASTER sync
           env.db.auditLog.unshift({
             id: `AUD-${Date.now()}`,
             timestamp: wib.isoWib,
             user: authUser.displayName ?? 'ADMIN',
-            action: 'SYNC_SMT_MASTER_A_TO_F',
+            action: 'SYNC_SMT_MASTER_A_TO_G',
             previousValue: `${prevCount} SMT`,
             newValue: `${pulled.records.length} SMT via ${pulled.source} (${pulled.spreadsheetId})`,
           });
@@ -1261,8 +1448,51 @@ export function createApiHandler(): ApiRequestHandler {
           spreadsheetId: hydrated.spreadsheetId,
           sessions: out.buddySessions.length,
           transactions: out.transactions.length,
+          smtSalesCount: out.smtSalesMtd?.length ?? 0,
+          reminderAccount: out.reminderAccount,
           snapshot: buildPublicSnapshot(out, true),
         });
+        return;
+      }
+
+      // Admin: Resend WhatsApp reminder to current #1 waiting SMT
+      if (method === 'POST' && pathname === '/api/admin/reminder/resend') {
+        const authUser = authenticateRoles(req, res, 'ADMIN');
+        if (!authUser) return;
+
+        const env = await readEnvelope();
+        const nextWaiting = getWaitingQueue(env.db)[0];
+        if (!nextWaiting) {
+          sendJson(res, 400, { ok: false, error: 'Tidak ada SMT yang menunggu di antrian saat ini.' });
+          return;
+        }
+        const profile = env.db.smtMaster.find((s) => s.employeeId === nextWaiting.employeeId);
+        const slot = selectNextAvailableSlot(env.db)?.slot ?? env.db.settings.slots[0];
+        const message = formatNextQueueReminderMessage({
+          storeName: env.db.settings.storeName,
+          nextSmtName: nextWaiting.smtName,
+          nextEmployeeId: nextWaiting.employeeId,
+          standbySlot: slot.slotCode,
+          entranceName: slot.entranceName,
+        });
+        const reminder = await dispatchWhatsAppReminder({
+          type: 'NEXT_QUEUE',
+          sender: env.db.reminderAccount,
+          recipientEmployeeId: nextWaiting.employeeId,
+          recipientName: nextWaiting.smtName,
+          recipientWhatsapp: profile?.whatsappNumber ?? '',
+          standbySlot: slot.slotCode,
+          message,
+        });
+        const updatedDb = await mutateEnvelope(async (curr) => {
+          if (!Array.isArray(curr.db.reminderLogs)) curr.db.reminderLogs = [];
+          curr.db.reminderLogs.unshift(reminder);
+          if (curr.db.reminderLogs.length > 100) curr.db.reminderLogs.length = 100;
+          curr.db.stateVersion += 1;
+          return { envelope: curr, changed: true, result: curr.db };
+        });
+        broadcastSnapshotUpdate(buildPublicSnapshot(updatedDb, false));
+        sendJson(res, 200, { ok: true, reminder, snapshot: buildPublicSnapshot(updatedDb, true) });
         return;
       }
 

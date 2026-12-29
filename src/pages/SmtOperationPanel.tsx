@@ -29,6 +29,7 @@ import {
   DEFAULT_STORE_LONGITUDE,
 } from '../utils/geofence';
 import { calculateCrPercent } from '../utils/weeklyInsights';
+import { maskWhatsappNumber } from '../utils/whatsapp';
 import { formatDurationSeconds, formatIdr } from '../utils/wibTime';
 import { Button3D } from '../components/Button3D';
 import { SmtAvatar } from '../components/SmtAvatar';
@@ -42,6 +43,14 @@ interface SmtOperationPanelProps {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
+const PENDING_REASON_CHIPS = [
+  'Masih survei harga',
+  'Diskusi dengan keluarga',
+  'Stok / warna belum tersedia',
+  'Menunggu jadwal renovasi',
+  'Bandingkan promo / cicilan',
+];
+
 export function SmtOperationPanel({
   snapshot,
   authUser,
@@ -50,7 +59,12 @@ export function SmtOperationPanel({
   onLogout,
   onNotify,
 }: SmtOperationPanelProps) {
+  const [completionMode, setCompletionMode] = useState<'SUCCESS' | 'NO_TRANSACTION'>('SUCCESS');
   const [txAmountInput, setTxAmountInput] = useState('');
+  const [fproCountInput, setFproCountInput] = useState('');
+  const [comserValueInput, setComserValueInput] = useState('');
+  const [pendingValueInput, setPendingValueInput] = useState('');
+  const [pendingReasonInput, setPendingReasonInput] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -138,9 +152,9 @@ export function SmtOperationPanel({
             Masuk dengan Akun SMT Anda
           </h1>
           <p className="text-sm text-[#233A2B]/80 leading-relaxed">
-            Panel SMT hanya dapat dikontrol secara pribadi oleh masing-masing SMT yang sedang login menggunakan Employee ID dan PIN.
+            Panel SMT hanya dapat dikontrol secara pribadi oleh masing-masing SMT yang sedang login menggunakan lokasi GPS dan kode OTP WhatsApp.
             {authUser.role === 'ADMIN'
-              ? ' Anda sedang login sebagai Admin — gunakan menu Admin untuk pengaturan supervisor, atau masuk sebagai akun SMT tertentu untuk mengoperasikan sesi pribadi.'
+              ? ' Anda sedang login sebagai Admin — gunakan menu Admin untuk memulai Buddy atas nama urutan #1/#2 yang belum klik.'
               : ''}
           </p>
           <div className="pt-2">
@@ -173,10 +187,18 @@ export function SmtOperationPanel({
 
   const handleComplete = async (outcome: 'SUCCESS' | 'NO_TRANSACTION') => {
     if (!activeSession) return;
-    const cleanDigits = txAmountInput.replace(/[^\d]/g, '');
-    const numericVal = Number(cleanDigits);
-    if (outcome === 'SUCCESS' && (!Number.isFinite(numericVal) || numericVal <= 0)) {
-      onNotify('error', 'Masukkan nominal transaksi yang valid (lebih dari Rp 0).');
+    const txVal = Number(txAmountInput.replace(/[^\d]/g, '')) || 0;
+    const fproVal = Math.max(0, Math.round(Number(fproCountInput.replace(/[^\d]/g, '')) || 0));
+    const comserVal = Math.max(0, Math.round(Number(comserValueInput.replace(/[^\d]/g, '')) || 0));
+    const pendingVal = Math.max(0, Math.round(Number(pendingValueInput.replace(/[^\d]/g, '')) || 0));
+    const reasonText = pendingReasonInput.trim();
+
+    if (outcome === 'SUCCESS' && (!Number.isFinite(txVal) || txVal <= 0)) {
+      onNotify('error', 'Value transaksi wajib lebih besar dari Rp 0 untuk Transaksi Berhasil.');
+      return;
+    }
+    if (outcome === 'NO_TRANSACTION' && !reasonText) {
+      onNotify('error', 'Reason / alasan wajib diisi untuk status Pending / Tidak Transaksi.');
       return;
     }
 
@@ -185,15 +207,23 @@ export function SmtOperationPanel({
       const next = await apiCompleteBuddy({
         sessionId: activeSession.sessionId,
         outcome,
-        transactionValue: outcome === 'SUCCESS' ? numericVal : 0,
+        transactionValue: outcome === 'SUCCESS' ? txVal : 0,
+        fproCount: outcome === 'SUCCESS' ? fproVal : 0,
+        comserValue: outcome === 'SUCCESS' ? comserVal : 0,
+        pendingValue: outcome === 'NO_TRANSACTION' ? pendingVal : 0,
+        pendingReason: outcome === 'NO_TRANSACTION' ? reasonText : undefined,
       });
       onSnapshotUpdate(next);
       setTxAmountInput('');
+      setFproCountInput('');
+      setComserValueInput('');
+      setPendingValueInput('');
+      setPendingReasonInput('');
       onNotify(
         'success',
         outcome === 'SUCCESS'
-          ? `Transaksi ${formatIdr(numericVal)} tersimpan. ${currentSmt.smtName} kembali ke antrian.`
-          : `Sesi selesai tanpa transaksi. ${currentSmt.smtName} kembali ke antrian.`,
+          ? `Transaksi ${formatIdr(txVal)} (Fpro ${fproVal}, Comser ${formatIdr(comserVal)}) tersimpan. ${currentSmt.smtName} kembali ke antrian.`
+          : `Pending ${formatIdr(pendingVal)} tersimpan (${reasonText}). ${currentSmt.smtName} kembali ke antrian.`,
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal menyelesaikan sesi.');
@@ -286,7 +316,7 @@ export function SmtOperationPanel({
                   </div>
                   <h2 className="text-2xl font-bold text-[#233A2B]">{currentSmt.smtName}</h2>
                   <div className="text-xs text-[#233A2B]/70 mt-0.5">
-                    {currentSmt.specialty || 'Sales Marketing Team'}
+                    {currentSmt.specialty || 'Sales Marketing Team'} · WA {maskWhatsappNumber(currentSmt.whatsappNumber)}
                   </div>
                 </div>
               </div>
@@ -411,53 +441,190 @@ export function SmtOperationPanel({
               </div>
             ) : (
               <div className="pt-6 space-y-5">
-                <div>
-                  <label
-                    htmlFor="transaction-amount"
-                    className="block text-xs font-semibold text-[#233A2B]/85 mb-2"
+                {/* Segmented switch: Transaksi Berhasil vs Pending / Tidak Transaksi */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#EADBBF] border border-[#233A2B]/15">
+                  <button
+                    type="button"
+                    onClick={() => setCompletionMode('SUCCESS')}
+                    className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      completionMode === 'SUCCESS'
+                        ? 'bg-[#1E7E4E] text-white shadow-sm'
+                        : 'text-[#233A2B]/75 hover:text-[#233A2B]'
+                    }`}
                   >
-                    Nominal Transaksi Penjualan (IDR)
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-mono-tabular font-semibold text-[#233A2B]/60">
-                      Rp
-                    </span>
-                    <input
-                      id="transaction-amount"
-                      type="text"
-                      inputMode="numeric"
-                      value={txAmountInput}
-                      onChange={(e) => {
-                        const raw = e.target.value.replace(/[^\d]/g, '');
-                        setTxAmountInput(raw ? Number(raw).toLocaleString('id-ID') : '');
-                      }}
-                      placeholder="Contoh: 12.500.000"
-                      className="w-full pl-11 pr-4 py-3 rounded-xl bg-white border border-[#233A2B]/22 text-lg font-mono-tabular font-bold text-[#233A2B] placeholder:text-[#233A2B]/35 focus:outline-none focus:border-[#FF3B1A]"
-                    />
+                    Berhasil Transaksi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompletionMode('NO_TRANSACTION')}
+                    className={`py-2.5 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      completionMode === 'NO_TRANSACTION'
+                        ? 'bg-[#233A2B] text-[#EADBBF] shadow-sm'
+                        : 'text-[#233A2B]/75 hover:text-[#233A2B]'
+                    }`}
+                  >
+                    Pending / Tidak Transaksi
+                  </button>
+                </div>
+
+                {completionMode === 'SUCCESS' ? (
+                  <div className="space-y-4">
+                    <div>
+                      <label
+                        htmlFor="transaction-amount"
+                        className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5"
+                      >
+                        Value Transaksi (Rp) *
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-mono-tabular font-semibold text-[#233A2B]/60">
+                          Rp
+                        </span>
+                        <input
+                          id="transaction-amount"
+                          type="text"
+                          inputMode="numeric"
+                          value={txAmountInput}
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, '');
+                            setTxAmountInput(raw ? Number(raw).toLocaleString('id-ID') : '');
+                          }}
+                          placeholder="Contoh: 12.500.000"
+                          className="w-full pl-11 pr-4 py-3 rounded-xl bg-white border border-[#233A2B]/22 text-lg font-mono-tabular font-bold text-[#233A2B] placeholder:text-[#233A2B]/35 focus:outline-none focus:border-[#FF3B1A]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="fpro-count-input"
+                          className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5"
+                        >
+                          Jumlah Fpro
+                        </label>
+                        <input
+                          id="fpro-count-input"
+                          type="number"
+                          min={0}
+                          inputMode="numeric"
+                          value={fproCountInput}
+                          onChange={(e) => setFproCountInput(e.target.value)}
+                          placeholder="0"
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/22 text-base font-mono-tabular font-bold text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="comser-value-input"
+                          className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5"
+                        >
+                          Value Comser (Rp)
+                        </label>
+                        <div className="relative">
+                          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-mono-tabular font-semibold text-[#233A2B]/60">
+                            Rp
+                          </span>
+                          <input
+                            id="comser-value-input"
+                            type="text"
+                            inputMode="numeric"
+                            value={comserValueInput}
+                            onChange={(e) => {
+                              const raw = e.target.value.replace(/[^\d]/g, '');
+                              setComserValueInput(raw ? Number(raw).toLocaleString('id-ID') : '');
+                            }}
+                            placeholder="0"
+                            className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/22 text-base font-mono-tabular font-bold text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <Button3D
+                      variant="emerald"
+                      size="lg"
+                      loading={busyAction === 'SUCCESS'}
+                      onClick={() => handleComplete('SUCCESS')}
+                      icon={<CheckCircle2 className="w-5 h-5" />}
+                      className="w-full sm:w-auto"
+                    >
+                      SIMPAN TRANSAKSI BERHASIL
+                    </Button3D>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div>
+                      <label
+                        htmlFor="pending-value-input"
+                        className="block text-xs font-semibold text-[#233A2B]/85 mb-1.5"
+                      >
+                        Value Pending (Rp)
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-4 top-1/2 -translate-y-1/2 text-sm font-mono-tabular font-semibold text-[#233A2B]/60">
+                          Rp
+                        </span>
+                        <input
+                          id="pending-value-input"
+                          type="text"
+                          inputMode="numeric"
+                          value={pendingValueInput}
+                          onChange={(e) => {
+                            const raw = e.target.value.replace(/[^\d]/g, '');
+                            setPendingValueInput(raw ? Number(raw).toLocaleString('id-ID') : '');
+                          }}
+                          placeholder="Estimasi nilai prospek, mis. 5.000.000"
+                          className="w-full pl-11 pr-4 py-3 rounded-xl bg-white border border-[#233A2B]/22 text-lg font-mono-tabular font-bold text-[#233A2B] placeholder:text-[#233A2B]/35 placeholder:text-sm focus:outline-none focus:border-[#FF3B1A]"
+                        />
+                      </div>
+                    </div>
 
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button3D
-                    variant="emerald"
-                    size="lg"
-                    loading={busyAction === 'SUCCESS'}
-                    onClick={() => handleComplete('SUCCESS')}
-                    icon={<CheckCircle2 className="w-5 h-5" />}
-                  >
-                    TRANSAKSI BERHASIL
-                  </Button3D>
+                    <div className="space-y-2">
+                      <label
+                        htmlFor="pending-reason-input"
+                        className="block text-xs font-semibold text-[#233A2B]/85"
+                      >
+                        Reason / Alasan *
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PENDING_REASON_CHIPS.map((chip) => (
+                          <button
+                            key={chip}
+                            type="button"
+                            onClick={() => setPendingReasonInput(chip)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                              pendingReasonInput === chip
+                                ? 'bg-[#233A2B] text-[#EADBBF] border-[#233A2B]'
+                                : 'bg-white/85 text-[#233A2B]/80 border-[#233A2B]/18 hover:border-[#FF3B1A]'
+                            }`}
+                          >
+                            {chip}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        id="pending-reason-input"
+                        type="text"
+                        value={pendingReasonInput}
+                        onChange={(e) => setPendingReasonInput(e.target.value)}
+                        placeholder="Tuliskan alasan pending atau tidak jadi transaksi..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#233A2B]/22 text-sm text-[#233A2B] placeholder:text-[#233A2B]/40 focus:outline-none focus:border-[#FF3B1A]"
+                      />
+                    </div>
 
-                  <Button3D
-                    variant="navy"
-                    size="lg"
-                    loading={busyAction === 'NO_TRANSACTION'}
-                    onClick={() => handleComplete('NO_TRANSACTION')}
-                    icon={<XCircle className="w-5 h-5" />}
-                  >
-                    TIDAK ADA TRANSAKSI
-                  </Button3D>
-                </div>
+                    <Button3D
+                      variant="navy"
+                      size="lg"
+                      loading={busyAction === 'NO_TRANSACTION'}
+                      onClick={() => handleComplete('NO_TRANSACTION')}
+                      icon={<XCircle className="w-5 h-5" />}
+                      className="w-full sm:w-auto"
+                    >
+                      SIMPAN PENDING / TIDAK TRANSAKSI
+                    </Button3D>
+                  </div>
+                )}
               </div>
             )}
           </div>

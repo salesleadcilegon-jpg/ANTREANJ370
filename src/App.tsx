@@ -18,14 +18,6 @@ import {
 } from 'lucide-react';
 import type { AuthSessionUser, PublicQueueSnapshot } from './types/buddyQueue';
 import { fetchSnapshot, loginWithRole, setAuthToken } from './services/apiClient';
-import {
-  announcementEngine,
-  loadSavedAudioPrefs,
-  saveAudioPrefs,
-  wasSpeakerPreviouslyArmed,
-  type AudioSettings,
-} from './features/announcements/announcementEngine';
-import { buildStationAnnouncementText } from './utils/voiceText';
 import { ShowroomIntro3D } from './components/ShowroomIntro3D';
 import { AuthModal } from './components/AuthModal';
 import { PublicQueueDisplay } from './pages/PublicQueueDisplay';
@@ -62,7 +54,11 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('teaser') === '1') return true;
     if (params.get('autostart') === '1') return false;
-    return sessionStorage.getItem('buddy_queue_intro_seen') !== '1';
+    try {
+      return sessionStorage.getItem('buddy_queue_intro_seen') !== '1';
+    } catch {
+      return true;
+    }
   });
 
   const [activeView, setActiveView] = useState<AppView>('display');
@@ -77,18 +73,10 @@ export default function App() {
   });
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => ({
-    activated: false,
-    ...loadSavedAudioPrefs(),
-  }));
-
-  const audioSettingsRef = useRef(audioSettings);
-  audioSettingsRef.current = audioSettings;
   const initialSnapshotLoadedRef = useRef(false);
-  const lastActiveSessionIdsRef = useRef<Set<string>>(new Set());
+  const lastReminderIdRef = useRef<string | null>(null);
   const pollInFlightRef = useRef(false);
   const consecutiveFailuresRef = useRef(0);
-  const fallbackNoticeShownRef = useRef(false);
 
   const isSmtSession = authUser.role === 'SMT';
   const navItems = useMemo(
@@ -106,96 +94,36 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // Pre-warm natural airport Voice Studio audio for the next 3 waiting SMTs whenever active
-  const waitingNamesKey = useMemo(
-    () =>
-      snapshot?.waitingQueue
-        .slice(0, 3)
-        .map((q) => q.smtName)
-        .join('|') ?? '',
-    [snapshot?.waitingQueue],
-  );
-
-  useEffect(() => {
-    if (!audioSettings.activated || !audioSettings.announcementEnabled || !waitingNamesKey) return;
-    void announcementEngine.prewarmUpcoming(
-      waitingNamesKey.split('|'),
-      audioSettings.voicePersona,
-    );
-  }, [audioSettings.activated, audioSettings.announcementEnabled, audioSettings.voicePersona, waitingNamesKey]);
-
-  const handleAnnouncementOutcome = useCallback(
-    (res: Awaited<ReturnType<typeof announcementEngine.announceEvent>>) => {
-      if (res.fallbackUsed === 'edge-gadis' && !fallbackNoticeShownRef.current) {
-        fallbackNoticeShownRef.current = true;
-        showToast(
-          'success',
-          'Kredit Bandara Halus (10x/hari) telah habis — otomatis beralih ke suara Gadis.',
-        );
-      } else if (res.engine === 'chime-only') {
-        showToast(
-          'error',
-          res.reason ||
-            'Koneksi suara sedang terputus — bel bandara diputar agar suara tidak berubah kaku.',
-        );
-      }
-    },
-    [showToast],
-  );
-
   const handleSnapshotIncoming = useCallback(
     (next: PublicQueueSnapshot) => {
       consecutiveFailuresRef.current = 0;
       setSnapshot(next);
       setSyncError(null);
 
-      const nextActiveIds = new Set(next.activeSessions.map((s) => s.sessionId));
-
-      // On the VERY FIRST snapshot load (even if latestAnnouncement is null!),
-      // record baseline state so the VERY FIRST SMT "SEDANG BUDDY" click is NEVER swallowed!
+      const incomingReminderId = next.latestReminder?.reminderId ?? null;
       if (!initialSnapshotLoadedRef.current) {
         initialSnapshotLoadedRef.current = true;
-        lastActiveSessionIdsRef.current = nextActiveIds;
-        if (next.latestAnnouncement) {
-          announcementEngine.markSeenWithoutPlaying(next.latestAnnouncement.eventId);
-        }
+        lastReminderIdRef.current = incomingReminderId;
         return;
       }
 
-      const prevActiveIds = lastActiveSessionIdsRef.current;
-      let startedNewSession = false;
-      for (const sid of nextActiveIds) {
-        if (!prevActiveIds.has(sid)) {
-          startedNewSession = true;
-          break;
-        }
-      }
-      lastActiveSessionIdsRef.current = nextActiveIds;
-
-      const isLatestNew = Boolean(next.latestAnnouncement);
-      if (isLatestNew && next.latestAnnouncement) {
-        void announcementEngine
-          .announceEvent(
-            next.latestAnnouncement.eventId,
-            next.latestAnnouncement.message,
-            audioSettingsRef.current,
-          )
-          .then(handleAnnouncementOutcome);
-      } else if (startedNewSession && next.waitingQueue[0]) {
-        // Cross-instance serverless safety net: if a new Buddy session arrived without
-        // an announcement record, announce the next waiting SMT automatically!
-        const nextSmt = next.waitingQueue[0];
-        const fallbackEventId = `SYNC-NEXT-${next.stateVersion}-${nextSmt.employeeId}`;
-        void announcementEngine
-          .announceEvent(
-            fallbackEventId,
-            buildStationAnnouncementText(nextSmt.smtName),
-            audioSettingsRef.current,
-          )
-          .then(handleAnnouncementOutcome);
+      if (
+        incomingReminderId &&
+        incomingReminderId !== lastReminderIdRef.current &&
+        next.latestReminder
+      ) {
+        lastReminderIdRef.current = incomingReminderId;
+        const statusLabel =
+          next.latestReminder.status === 'SENT'
+            ? 'terkirim'
+            : 'siap dikirim via wa.me';
+        showToast(
+          'success',
+          `Reminder WA untuk ${next.latestReminder.recipientName} (#1) ${statusLabel}.`,
+        );
       }
     },
-    [handleAnnouncementOutcome],
+    [showToast],
   );
 
   const loadSnapshotNow = useCallback(async () => {
@@ -214,25 +142,7 @@ export default function App() {
     }
   }, [handleSnapshotIncoming]);
 
-  // Auto-arm Web Audio on the very first interaction if the PC previously enabled speakers
-  useEffect(() => {
-    if (audioSettings.activated || !wasSpeakerPreviouslyArmed()) return;
-    const handleFirstInteract = () => {
-      void announcementEngine.activate().then((ok) => {
-        if (ok) {
-          setAudioSettings((prev) => (prev.activated ? prev : { ...prev, activated: true }));
-        }
-      });
-    };
-    window.addEventListener('pointerdown', handleFirstInteract, { once: true, passive: true });
-    window.addEventListener('keydown', handleFirstInteract, { once: true });
-    return () => {
-      window.removeEventListener('pointerdown', handleFirstInteract);
-      window.removeEventListener('keydown', handleFirstInteract);
-    };
-  }, [audioSettings.activated]);
-
-  // True realtime SSE stream (/api/stream) + fast 1.2s polling fallback + instant focus re-sync
+  // Realtime SSE stream (/api/stream) + 2.5s polling fallback + instant focus re-sync
   useEffect(() => {
     let active = true;
     let sse: EventSource | null = null;
@@ -264,7 +174,7 @@ export default function App() {
 
     const interval = window.setInterval(() => {
       void poll();
-    }, 1200);
+    }, 2500);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -294,17 +204,13 @@ export default function App() {
 
   const handleFinishIntro = useCallback(() => {
     if (typeof window !== 'undefined') {
-      sessionStorage.setItem('buddy_queue_intro_seen', '1');
+      try {
+        sessionStorage.setItem('buddy_queue_intro_seen', '1');
+      } catch {
+        // Ignore storage restrictions on mobile/private browsers.
+      }
     }
     setShowIntro(false);
-  }, []);
-
-  const handleUpdateAudio = useCallback((patch: Partial<AudioSettings>) => {
-    setAudioSettings((prev) => {
-      const next = { ...prev, ...patch };
-      saveAudioPrefs(next);
-      return next;
-    });
   }, []);
 
   const openLoginFor = useCallback((tab: 'SMT' | 'ADMIN' | 'DISPLAY') => {
@@ -550,10 +456,7 @@ export default function App() {
         ) : activeView === 'display' ? (
           <PublicQueueDisplay
             snapshot={snapshot}
-            audioSettings={audioSettings}
-            onUpdateAudioSettings={handleUpdateAudio}
             onReplayTeaser={() => setShowIntro(true)}
-            onAudioNotice={showToast}
           />
         ) : activeView === 'smt' ? (
           <SmtOperationPanel
