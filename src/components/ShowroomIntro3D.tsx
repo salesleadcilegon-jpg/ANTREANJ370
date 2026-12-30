@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight, Pause, Play } from 'lucide-react';
 import type { PublicQueueSnapshot } from '../types/buddyQueue';
 import { normalizePhotoUrl } from '../utils/photoUrl';
+import { pickRandomTeaserSmts } from '../utils/smtSpotlight';
 import smtRizkyFallback from '../assets/images/smt_rizky_portrait_1797516624465.jpg';
 import smtNadiaFallback from '../assets/images/smt_nadia_portrait_1797516627407.jpg';
 import smtFajarFallback from '../assets/images/smt_fajar_portrait_1797516628524.jpg';
@@ -54,9 +55,29 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
   const pausedRef = useRef(false);
   pausedRef.current = paused;
 
+  // Lock a fresh random ordering per playback so photos rotate randomly every visit/replay
+  const [shuffledOrder, setShuffledOrder] = useState<string[]>([]);
+  const masterKey = (snapshot?.smtMaster ?? []).map((s) => s.employeeId).join('|');
+  useEffect(() => {
+    const activeSmts = (snapshot?.smtMaster ?? []).filter((s) => s.activeStatus === 'ACTIVE');
+    if (activeSmts.length === 0) return;
+    if (shuffledOrder.length > 0) return;
+    const picked = pickRandomTeaserSmts(activeSmts, 8);
+    setShuffledOrder(picked.map((s) => s.employeeId));
+  }, [masterKey, shuffledOrder.length, snapshot?.smtMaster]);
+
   const slides = useMemo<CinemaSlide[]>(() => {
     const activeSmts = (snapshot?.smtMaster ?? []).filter((s) => s.activeStatus === 'ACTIVE');
-    return activeSmts.slice(0, 8).map((s, idx) => {
+    if (activeSmts.length === 0) return [];
+    const byId = new Map(activeSmts.map((s) => [s.employeeId, s]));
+    const ordered =
+      shuffledOrder.length > 0
+        ? shuffledOrder
+            .map((id) => byId.get(id))
+            .filter((s): s is NonNullable<typeof s> => Boolean(s))
+        : pickRandomTeaserSmts(activeSmts, 8);
+
+    return ordered.map((s, idx) => {
       const fallback = FALLBACK_PORTRAIT_URLS[idx % FALLBACK_PORTRAIT_URLS.length];
       const resolved = normalizePhotoUrl(s.photoUrl);
       return {
@@ -68,7 +89,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
         fallbackUrl: fallback,
       };
     });
-  }, [snapshot?.smtMaster]);
+  }, [snapshot?.smtMaster, shuffledOrder]);
 
   const finishNow = () => {
     if (!completedRef.current) {

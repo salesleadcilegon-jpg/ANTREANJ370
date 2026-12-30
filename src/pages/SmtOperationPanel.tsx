@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  KeyRound,
   Lock,
   LogOut,
   MapPin,
@@ -19,6 +20,7 @@ import type {
 } from '../types/buddyQueue';
 import { ROTATION_ORDER } from '../shared/queueLogic';
 import {
+  apiChangeSmtPassword,
   apiCompleteBuddy,
   apiStartBuddy,
   apiTogglePause,
@@ -67,6 +69,11 @@ export function SmtOperationPanel({
   const [pendingReasonInput, setPendingReasonInput] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [newPasswordInput, setNewPasswordInput] = useState('');
+  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -250,6 +257,38 @@ export function SmtOperationPanel({
     }
   };
 
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const currPw = currentPasswordInput.trim();
+    const newPw = newPasswordInput.trim();
+    const confirmPw = confirmPasswordInput.trim();
+    if (!currPw) {
+      onNotify('error', 'Masukkan password saat ini (default: Employee ID Anda).');
+      return;
+    }
+    if (newPw.length < 4) {
+      onNotify('error', 'Password baru minimal 4 karakter.');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      onNotify('error', 'Konfirmasi password baru tidak cocok.');
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await apiChangeSmtPassword({ currentPassword: currPw, newPassword: newPw });
+      setCurrentPasswordInput('');
+      setNewPasswordInput('');
+      setConfirmPasswordInput('');
+      setShowPasswordForm(false);
+      onNotify('success', 'Password akun SMT berhasil diperbarui.');
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengubah password.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
   const storeLat = snapshot.settings.storeLatitude ?? DEFAULT_STORE_LATITUDE;
   const storeLng = snapshot.settings.storeLongitude ?? DEFAULT_STORE_LONGITUDE;
   const checkInRadius = snapshot.settings.checkInRadiusMeters ?? DEFAULT_CHECKIN_RADIUS_METERS;
@@ -315,8 +354,18 @@ export function SmtOperationPanel({
                     {currentSmt.employeeId} · {currentSmt.role.replace('_', ' ')}
                   </div>
                   <h2 className="text-2xl font-bold text-[#233A2B]">{currentSmt.smtName}</h2>
-                  <div className="text-xs text-[#233A2B]/70 mt-0.5">
-                    {currentSmt.specialty || 'Sales Marketing Team'} · WA {maskWhatsappNumber(currentSmt.whatsappNumber)}
+                  <div className="text-xs text-[#233A2B]/70 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span>
+                      {currentSmt.specialty || 'Sales Marketing Team'} · WA {maskWhatsappNumber(currentSmt.whatsappNumber)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswordForm((v) => !v)}
+                      className="inline-flex items-center gap-1 font-semibold text-[#FF3B1A] hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>{showPasswordForm ? 'Tutup Edit Password' : 'Ubah Password'}</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -338,6 +387,84 @@ export function SmtOperationPanel({
                 </div>
               </div>
             </div>
+
+            {showPasswordForm && (
+              <form
+                onSubmit={handleChangePassword}
+                className="py-5 border-b border-[#233A2B]/14 space-y-3"
+              >
+                <div className="text-xs font-bold text-[#233A2B]">
+                  Ubah Password Login SMT (password awal sesuai Employee ID: {currentSmt.employeeId})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="smt-current-pw" className="block text-[11px] font-semibold text-[#233A2B]/75 mb-1">
+                      Password Saat Ini
+                    </label>
+                    <input
+                      id="smt-current-pw"
+                      type="password"
+                      value={currentPasswordInput}
+                      onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                      placeholder={currentSmt.employeeId}
+                      required
+                      className="w-full px-3 py-2 rounded-lg bg-white border border-[#233A2B]/20 text-xs text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="smt-new-pw" className="block text-[11px] font-semibold text-[#233A2B]/75 mb-1">
+                      Password Baru
+                    </label>
+                    <input
+                      id="smt-new-pw"
+                      type="password"
+                      minLength={4}
+                      value={newPasswordInput}
+                      onChange={(e) => setNewPasswordInput(e.target.value)}
+                      placeholder="Minimal 4 karakter"
+                      required
+                      className="w-full px-3 py-2 rounded-lg bg-white border border-[#233A2B]/20 text-xs text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="smt-confirm-pw" className="block text-[11px] font-semibold text-[#233A2B]/75 mb-1">
+                      Ulangi Password Baru
+                    </label>
+                    <input
+                      id="smt-confirm-pw"
+                      type="password"
+                      minLength={4}
+                      value={confirmPasswordInput}
+                      onChange={(e) => setConfirmPasswordInput(e.target.value)}
+                      placeholder="Ulangi password baru"
+                      required
+                      className="w-full px-3 py-2 rounded-lg bg-white border border-[#233A2B]/20 text-xs text-[#233A2B] focus:outline-none focus:border-[#FF3B1A]"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingPassword}
+                    className="px-4 py-2 rounded-lg bg-[#233A2B] hover:bg-[#2E4B38] text-[#EADBBF] text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
+                  >
+                    {savingPassword ? 'Menyimpan...' : 'Simpan Password'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPasswordForm(false);
+                      setCurrentPasswordInput('');
+                      setNewPasswordInput('');
+                      setConfirmPasswordInput('');
+                    }}
+                    className="px-3.5 py-2 rounded-lg text-xs font-semibold text-[#233A2B]/75 hover:bg-[#233A2B]/10 cursor-pointer transition-colors"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Operational Telemetry Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-5 border-b border-[#233A2B]/14">

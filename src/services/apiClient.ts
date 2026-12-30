@@ -96,6 +96,8 @@ export async function claimAdminPasscode(passcode: string): Promise<{
 
 export async function loginWithRole(params: {
   role: 'ADMIN' | 'SMT' | 'DISPLAY';
+  authMode?: 'PASSWORD' | 'OTP';
+  password?: string;
   passcode?: string;
   otpCode?: string;
   employeeId?: string;
@@ -127,6 +129,16 @@ export async function loginWithRole(params: {
   });
   setAuthToken(res.token);
   return res;
+}
+
+export async function apiChangeSmtPassword(params: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; hasCustomPassword: boolean }> {
+  return apiFetch('/api/smt/change-password', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
 }
 
 export async function apiLoginWithGoogleAdmin(googleAccessToken: string): Promise<{

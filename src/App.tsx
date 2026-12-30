@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Award,
   BarChart3,
   ChevronLeft,
   ChevronRight,
@@ -23,9 +24,10 @@ import { AuthModal } from './components/AuthModal';
 import { PublicQueueDisplay } from './pages/PublicQueueDisplay';
 import { SmtOperationPanel } from './pages/SmtOperationPanel';
 import { AnalyticsDashboard } from './pages/AnalyticsDashboard';
+import { SmtAchievementShowcase } from './pages/SmtAchievementShowcase';
 import { AdminConsole } from './pages/AdminConsole';
 
-type AppView = 'display' | 'smt' | 'dashboard' | 'admin';
+type AppView = 'display' | 'smt' | 'dashboard' | 'capaian' | 'admin';
 
 interface NavItem {
   id: AppView;
@@ -38,6 +40,7 @@ const PUBLIC_AND_ADMIN_NAV: NavItem[] = [
   { id: 'display', label: '3D Display', shortLabel: 'Display', icon: MonitorPlay },
   { id: 'smt', label: 'Panel SMT', shortLabel: 'SMT', icon: UserCheck },
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: BarChart3 },
+  { id: 'capaian', label: 'Capaian SMT', shortLabel: 'Capaian', icon: Award },
   { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: ShieldCheck },
 ];
 
@@ -46,6 +49,7 @@ const SMT_ONLY_NAV: NavItem[] = [
   { id: 'smt', label: 'Panel SMT', shortLabel: 'Panel', icon: UserCheck },
   { id: 'display', label: 'Antrian 3D', shortLabel: 'Antrian', icon: MonitorPlay },
   { id: 'dashboard', label: 'Dashboard Saya', shortLabel: 'Performa', icon: BarChart3 },
+  { id: 'capaian', label: 'Capaian SMT', shortLabel: 'Capaian', icon: Award },
 ];
 
 export default function App() {
@@ -142,8 +146,14 @@ export default function App() {
     }
   }, [handleSnapshotIncoming]);
 
-  // Realtime SSE stream (/api/stream) + 2.5s polling fallback + instant focus re-sync
+  // Initial one-time snapshot fetch on mount (no continuous refresh on non-dashboard views)
   useEffect(() => {
+    void loadSnapshotNow();
+  }, [loadSnapshotNow]);
+
+  // Realtime SSE stream (/api/stream) + 2.5s polling + focus re-sync ONLY on the Dashboard page
+  useEffect(() => {
+    if (activeView !== 'dashboard') return;
     let active = true;
     let sse: EventSource | null = null;
 
@@ -193,7 +203,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       if (sse) sse.close();
     };
-  }, [loadSnapshotNow, handleSnapshotIncoming]);
+  }, [activeView, loadSnapshotNow, handleSnapshotIncoming]);
 
   // Prevent SMT session from ever staying on the Admin view
   useEffect(() => {
@@ -472,6 +482,11 @@ export default function App() {
             snapshot={snapshot}
             lockedEmployeeId={isSmtSession ? authUser.employeeId : undefined}
             lockedEmployeeName={isSmtSession ? authUser.displayName : undefined}
+          />
+        ) : activeView === 'capaian' ? (
+          <SmtAchievementShowcase
+            snapshot={snapshot}
+            initialEmployeeId={isSmtSession ? authUser.employeeId : undefined}
           />
         ) : (
           <AdminConsole

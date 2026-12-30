@@ -506,12 +506,33 @@ export function createApiHandler(): ApiRequestHandler {
             return;
           }
 
-          const otpCode = (typeof body.otpCode === 'string' ? body.otpCode.trim() : passcode).replace(/\s+/g, '');
-          if (!/^\d{6}$/.test(otpCode)) {
+          const authMode = body.authMode === 'OTP' ? 'OTP' : 'PASSWORD';
+          const rawPassword =
+            typeof body.password === 'string'
+              ? body.password.trim()
+              : typeof passcode === 'string'
+                ? passcode.trim()
+                : '';
+          const otpCode = (typeof body.otpCode === 'string' ? body.otpCode.trim() : '').replace(
+            /\s+/g,
+            '',
+          );
+          const usingOtp = authMode === 'OTP' || Boolean(otpCode);
+
+          if (usingOtp) {
+            if (!/^\d{6}$/.test(otpCode)) {
+              sendJson(res, 400, {
+                ok: false,
+                code: 'OTP_REQUIRED',
+                error: 'Masukkan kode OTP 6 digit yang dikirim ke WhatsApp Anda.',
+              });
+              return;
+            }
+          } else if (!rawPassword) {
             sendJson(res, 400, {
               ok: false,
-              code: 'OTP_REQUIRED',
-              error: 'Masukkan kode OTP 6 digit yang dikirim ke WhatsApp Anda.',
+              code: 'PASSWORD_REQUIRED',
+              error: `Masukkan password Anda (password awal sesuai Employee ID: ${smt.employeeId}).`,
             });
             return;
           }
@@ -553,6 +574,13 @@ export function createApiHandler(): ApiRequestHandler {
             return;
           }
 
+          const safeTextEqual = (a: string, b: string): boolean => {
+            const ab = Buffer.from(a);
+            const bb = Buffer.from(b);
+            if (ab.length !== bb.length) return false;
+            return crypto.timingSafeEqual(ab, bb);
+          };
+
           type SmtLoginResult =
             | { ok: false; status: number; error: string }
             | {
@@ -565,43 +593,63 @@ export function createApiHandler(): ApiRequestHandler {
               };
 
           const loginOut = await mutateEnvelope<SmtLoginResult>(async (curr) => {
-            const challenge = curr.credentials.smtOtpChallenges?.[smt.employeeId];
-            if (!challenge) {
-              return {
-                envelope: curr,
-                changed: false,
-                result: {
-                  ok: false,
-                  status: 401,
-                  error: 'Belum ada kode OTP aktif. Klik "Kirim Kode OTP WhatsApp" terlebih dahulu.',
-                },
-              };
-            }
-            if (Date.now() > challenge.expiresAtMs) {
+            if (usingOtp) {
+              const challenge = curr.credentials.smtOtpChallenges?.[smt.employeeId];
+              if (!challenge) {
+                return {
+                  envelope: curr,
+                  changed: false,
+                  result: {
+                    ok: false,
+                    status: 401,
+                    error: 'Belum ada kode OTP aktif. Klik "Kirim Kode OTP WhatsApp" terlebih dahulu.',
+                  },
+                };
+              }
+              if (Date.now() > challenge.expiresAtMs) {
+                delete curr.credentials.smtOtpChallenges![smt.employeeId];
+                return {
+                  envelope: curr,
+                  changed: true,
+                  result: {
+                    ok: false,
+                    status: 401,
+                    error: 'Kode OTP sudah kedaluwarsa (lebih dari 5 menit). Minta kode OTP baru.',
+                  },
+                };
+              }
+              if (!verifyPasscodeHash(otpCode, challenge.codeHash)) {
+                return {
+                  envelope: curr,
+                  changed: false,
+                  result: {
+                    ok: false,
+                    status: 401,
+                    error: 'Kode OTP 6 digit tidak sesuai. Periksa kembali pesan WhatsApp Anda.',
+                  },
+                };
+              }
+              // Clear OTP challenge once verified
               delete curr.credentials.smtOtpChallenges![smt.employeeId];
-              return {
-                envelope: curr,
-                changed: true,
-                result: {
-                  ok: false,
-                  status: 401,
-                  error: 'Kode OTP sudah kedaluwarsa (lebih dari 5 menit). Minta kode OTP baru.',
-                },
-              };
+            } else {
+              const storedHash = curr.credentials.smtPinHashes?.[smt.employeeId];
+              const passwordValid = storedHash
+                ? verifyPasscodeHash(rawPassword, storedHash)
+                : safeTextEqual(rawPassword.toUpperCase(), smt.employeeId.toUpperCase());
+              if (!passwordValid) {
+                return {
+                  envelope: curr,
+                  changed: false,
+                  result: {
+                    ok: false,
+                    status: 401,
+                    error: storedHash
+                      ? 'Password tidak sesuai. Periksa kembali password yang sudah Anda ubah.'
+                      : `Password awal tidak sesuai. Gunakan Employee ID Anda (${smt.employeeId}).`,
+                  },
+                };
+              }
             }
-            if (!verifyPasscodeHash(otpCode, challenge.codeHash)) {
-              return {
-                envelope: curr,
-                changed: false,
-                result: {
-                  ok: false,
-                  status: 401,
-                  error: 'Kode OTP 6 digit tidak sesuai. Periksa kembali pesan WhatsApp Anda.',
-                },
-              };
-            }
-            // Clear OTP challenge once verified
-            delete curr.credentials.smtOtpChallenges![smt.employeeId];
 
             const wib = getWibParts(new Date());
             const opDate = curr.db.settings.operationalDate;
@@ -709,6 +757,83 @@ export function createApiHandler(): ApiRequestHandler {
         }
 
         sendJson(res, 400, { ok: false, error: 'Role login tidak valid.' });
+        return;
+      }
+
+      // Authenticated SMT: change own password (default initial password = Employee_ID)
+      if (method === 'POST' && pathname === '/api/smt/change-password') {
+        const authUser = authenticateRoles(req, res, 'SMT');
+        if (!authUser || !authUser.employeeId) return;
+
+        const body = await readJsonBody(req);
+        const currentPassword =
+          typeof body.currentPassword === 'string' ? body.currentPassword.trim() : '';
+        const newPassword = typeof body.newPassword === 'string' ? body.newPassword.trim() : '';
+
+        if (newPassword.length < 4 || newPassword.length > 64) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Password baru harus terdiri dari 4 hingga 64 karakter.',
+          });
+          return;
+        }
+        if (!currentPassword) {
+          sendJson(res, 400, {
+            ok: false,
+            error: 'Password saat ini wajib diisi (gunakan Employee ID jika belum pernah diubah).',
+          });
+          return;
+        }
+
+        const empId = authUser.employeeId.toUpperCase();
+        const safeTextEqual = (a: string, b: string): boolean => {
+          const ab = Buffer.from(a);
+          const bb = Buffer.from(b);
+          if (ab.length !== bb.length) return false;
+          return crypto.timingSafeEqual(ab, bb);
+        };
+
+        type ChangePwResult =
+          | { ok: false; status: number; error: string }
+          | { ok: true; hasCustomPassword: true };
+
+        const result = await mutateEnvelope<ChangePwResult>(async (curr) => {
+          const storedHash = curr.credentials.smtPinHashes?.[empId];
+          const validCurrent = storedHash
+            ? verifyPasscodeHash(currentPassword, storedHash)
+            : safeTextEqual(currentPassword.toUpperCase(), empId);
+          if (!validCurrent) {
+            return {
+              envelope: curr,
+              changed: false,
+              result: {
+                ok: false,
+                status: 401,
+                error: storedHash
+                  ? 'Password saat ini tidak sesuai.'
+                  : `Password awal tidak sesuai. Gunakan Employee ID Anda (${empId}).`,
+              },
+            };
+          }
+          if (!curr.credentials.smtPinHashes) curr.credentials.smtPinHashes = {};
+          curr.credentials.smtPinHashes[empId] = hashPasscode(newPassword);
+          curr.db.auditLog.unshift({
+            id: `AUD-${Date.now()}-PW`,
+            timestamp: getWibParts(new Date()).isoWib,
+            user: empId,
+            action: 'SMT_PASSWORD_CHANGED',
+            previousValue: storedHash ? 'CUSTOM_PASSWORD' : 'DEFAULT_EMPLOYEE_ID',
+            newValue: 'CUSTOM_PASSWORD_UPDATED',
+          });
+          curr.db.stateVersion += 1;
+          return {
+            envelope: curr,
+            changed: true,
+            result: { ok: true, hasCustomPassword: true },
+          };
+        });
+
+        sendJson(res, result.ok ? 200 : result.status, result);
         return;
       }
 
