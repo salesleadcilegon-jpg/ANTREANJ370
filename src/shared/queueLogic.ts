@@ -366,7 +366,7 @@ export function evaluateClosingAndRollover(
       }
     }
 
-    // Every new day starts with an empty queue — populated strictly as SMTs log in with GPS & OTP
+    // Every new day starts with an empty queue — populated strictly as SMTs log in with GPS & Password
     db.nextQueueSequence = 1;
     db.settings.operationalDate = wib.date;
     db.settings.nextDispatchIndex = 0; // Reset rotation to L1-A
@@ -379,7 +379,7 @@ export function evaluateClosingAndRollover(
       actor,
       'DAILY_ROLLOVER_NEW_DAY',
       prevDate,
-      `${wib.date} (Rotation reset to L1-A, queue starts empty awaiting GPS+OTP login)`,
+      `${wib.date} (Rotation reset to L1-A, queue starts empty awaiting GPS+Password login)`,
       now,
     );
     db.stateVersion += 1;

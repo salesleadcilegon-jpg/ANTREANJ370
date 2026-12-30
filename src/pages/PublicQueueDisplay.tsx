@@ -1,18 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  CheckCircle2,
   Clock,
-  ExternalLink,
   Maximize2,
-  MessageCircle,
   Minimize2,
   Move3d,
   Sparkles,
-  X,
 } from 'lucide-react';
 import type { PublicQueueSnapshot, StandbySlotCode } from '../types/buddyQueue';
 import { ROTATION_ORDER } from '../shared/queueLogic';
-import { maskWhatsappNumber } from '../utils/whatsapp';
 import { formatDurationSeconds, getWibParts } from '../utils/wibTime';
 import { QueueStage3D, type Card3DSmtData } from '../components/QueueStage3D';
 import { SmtAvatar } from '../components/SmtAvatar';
@@ -27,10 +22,8 @@ export function PublicQueueDisplay({
   onReplayTeaser,
 }: PublicQueueDisplayProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [reminderOpen, setReminderOpen] = useState(false);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [clockWib, setClockWib] = useState(() => getWibParts(new Date()));
-  const popoverRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -47,16 +40,6 @@ export function PublicQueueDisplay({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  useEffect(() => {
-    if (!reminderOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
-        setReminderOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [reminderOpen]);
 
   const smtLookup = useMemo(
     () => new Map(snapshot.smtMaster.map((s) => [s.employeeId, s])),
@@ -115,9 +98,6 @@ export function PublicQueueDisplay({
     ? snapshot.waitingQueue.findIndex((q) => q.employeeId === spotlightSmt.employeeId) + 1
     : 0;
   const upcomingQueue = snapshot.waitingQueue.slice(1, 9);
-  const latestReminder = snapshot.latestReminder ?? null;
-  const senderAccount = snapshot.reminderAccount;
-  const waAutoActive = Boolean(snapshot.waGatewayConfigured);
   const isQueueCompletelyEmpty =
     snapshot.waitingQueue.length === 0 && snapshot.activeSessions.length === 0;
 
@@ -162,123 +142,6 @@ export function PublicQueueDisplay({
         </div>
 
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 max-w-full">
-          {/* WhatsApp Reminder Status Button + Popover */}
-          <div ref={popoverRef} className="relative shrink-0">
-            <button
-              type="button"
-              onClick={() => setReminderOpen((prev) => !prev)}
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold shadow-sm cursor-pointer whitespace-nowrap transition-colors ${
-                reminderOpen
-                  ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
-                  : 'bg-[#FAF4E9]/95 border-[#233A2B]/18 text-[#233A2B] hover:border-[#FF3B1A]/70'
-              }`}
-              aria-expanded={reminderOpen}
-              aria-label="Status Reminder WhatsApp"
-            >
-              <MessageCircle
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  waAutoActive ? 'text-[#25D366]' : 'text-[#FF3B1A]'
-                }`}
-              />
-              <span>Reminder WA</span>
-              <span
-                className={`hidden sm:inline font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                  reminderOpen
-                    ? 'bg-[#EADBBF]/15 text-[#EADBBF]'
-                    : waAutoActive
-                      ? 'bg-[#233A2B]/10 text-[#233A2B]'
-                      : 'bg-[#FF3B1A]/12 text-[#B8250D]'
-                }`}
-              >
-                {waAutoActive ? 'OTOMATIS' : 'MANUAL'}
-              </span>
-            </button>
-
-            {reminderOpen && (
-              <div
-                className="absolute right-0 mt-2 w-[300px] sm:w-[340px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FAF4E9] border border-[#233A2B]/20 shadow-2xl p-4 space-y-3 z-40"
-                role="dialog"
-                aria-label="Detail Reminder WhatsApp"
-              >
-                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#233A2B]/12">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF3B1A]">
-                      Pengingat Antrian WhatsApp
-                    </div>
-                    <div className="text-xs font-bold text-[#233A2B] truncate mt-0.5">
-                      {senderAccount?.storeName || 'INFORMA CILEGON'}
-                    </div>
-                    <div className="text-[11px] font-mono-tabular text-[#233A2B]/65">
-                      Pengirim: {maskWhatsappNumber(senderAccount?.whatsappNumber)}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setReminderOpen(false)}
-                    className="p-1 rounded-lg text-[#233A2B]/60 hover:bg-[#233A2B]/10 hover:text-[#233A2B] cursor-pointer"
-                    aria-label="Tutup status reminder"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 text-xs text-[#233A2B]/85">
-                  <CheckCircle2
-                    className={`w-4 h-4 shrink-0 ${
-                      waAutoActive ? 'text-[#233A2B]' : 'text-[#FF3B1A]'
-                    }`}
-                  />
-                  <span>
-                    {waAutoActive
-                      ? 'Gateway WA aktif: otomatis kirim ke giliran #1 saat Buddy ditekan.'
-                      : 'Mode tautan manual (wa.me): gateway server belum disetel.'}
-                  </span>
-                </div>
-
-                {latestReminder ? (
-                  <div className="rounded-xl bg-white/85 border border-[#233A2B]/12 p-3 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="font-bold text-[#233A2B] uppercase tracking-wide">
-                        Reminder Terakhir
-                      </span>
-                      <span
-                        className={`font-mono-tabular font-bold ${
-                          latestReminder.status === 'SENT'
-                            ? 'text-[#233A2B]'
-                            : 'text-[#B8250D]'
-                        }`}
-                      >
-                        {latestReminder.status}
-                      </span>
-                    </div>
-                    <div className="text-xs font-bold text-[#233A2B] truncate">
-                      {latestReminder.recipientName} ({latestReminder.recipientEmployeeId})
-                    </div>
-                    <div className="text-[11px] font-mono-tabular text-[#233A2B]/65">
-                      Tujuan: {maskWhatsappNumber(latestReminder.recipientWhatsapp)} ·{' '}
-                      {latestReminder.createdAt.slice(11, 16)} WIB
-                    </div>
-                    {latestReminder.waLink && (
-                      <a
-                        href={latestReminder.waLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 inline-flex items-center gap-1.5 text-xs font-bold text-[#FF3B1A] hover:underline"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Buka wa.me</span>
-                      </a>
-                    )}
-                  </div>
-                ) : (
-                  <div className="rounded-xl bg-white/65 border border-[#233A2B]/10 p-3 text-[11px] text-[#233A2B]/70">
-                    Belum ada reminder terkirim hari ini. Pesan otomatis terpicu setiap kali giliran #1 menekan tombol Buddy.
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
           <button
             type="button"
             onClick={onReplayTeaser}

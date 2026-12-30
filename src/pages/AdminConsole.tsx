@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Check,
   Code2,
   Copy,
@@ -364,14 +365,20 @@ export function AdminConsole({
     }
   };
 
-  const handleResendReminder = async () => {
-    setBusy('WA_RESEND');
+  const handleResendReminder = async (employeeId?: string, smtName?: string) => {
+    setBusy(employeeId ? `WA-${employeeId}` : 'WA_RESEND');
     try {
-      const res = await apiResendNextReminder();
+      const res = await apiResendNextReminder(employeeId);
       onSnapshotUpdate(res.snapshot);
-      onNotify('success', 'Reminder WhatsApp antrian #1 berhasil diproses.');
+      const targetLabel = smtName ?? res.reminder?.recipientName ?? 'antrian #1';
+      onNotify(
+        'success',
+        res.reminder?.status === 'SENT'
+          ? `Reminder WhatsApp ke ${targetLabel} terkirim.`
+          : `Pesan WhatsApp ke ${targetLabel} siap — klik "Buka wa.me" pada riwayat pengingat di bawah.`,
+      );
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal mengirim ulang reminder WA.');
+      onNotify('error', err instanceof Error ? err.message : 'Gagal mengirim reminder WA.');
     } finally {
       setBusy(null);
     }
@@ -595,6 +602,15 @@ export function AdminConsole({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <a
+            href="/Panduan-Penggunaan-BUDDY-QUEUE.pdf"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#F6EEE0] border border-[#233A2B]/20 hover:border-[#FF3B1A] text-xs font-bold text-[#233A2B] transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#FF3B1A]" />
+            Panduan PDF
+          </a>
           <Button3D
             variant="crimson"
             size="sm"
@@ -686,6 +702,17 @@ export function AdminConsole({
                     </span>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy === `WA-${q.employeeId}`}
+                      onClick={() => void handleResendReminder(q.employeeId, q.smtName)}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#233A2B] hover:bg-[#2E4B38] text-[#EADBBF] text-[11px] font-bold disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                      title="Kirim reminder antrian ke WhatsApp SMT ini"
+                      aria-label={`Kirim reminder WA ke ${q.smtName}`}
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>WA</span>
+                    </button>
                     <button
                       type="button"
                       disabled={busy === `OVR-${q.employeeId}`}
@@ -946,7 +973,7 @@ export function AdminConsole({
             />
             <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-[11px] text-[#233A2B]/65">
-                Login SMT menggunakan kode OTP otomatis yang dikirim ke No. WhatsApp Kolom G.
+                Login SMT memakai GPS + Password (awal = Employee ID). No. WA Kolom G digunakan Admin untuk mengirim reminder antrian.
               </span>
               <Button3D type="submit" variant="emerald" size="sm" loading={busy === 'ADDSMT'}>
                 Simpan SMT
@@ -1028,11 +1055,11 @@ export function AdminConsole({
               <span className="font-mono-tabular">{snapshot.reminderAccount.whatsappNumber || 'Belum diisi'}</span>
             </div>
             <p className="text-[11px] text-[#233A2B]/70">
-              Mode Pengiriman:{' '}
+              Khusus Admin: klik tombol kirim untuk mengirim pengingat giliran ke WhatsApp SMT (Kolom G). Mode saat ini:{' '}
               <strong>
                 {snapshot.waGatewayConfigured
-                  ? 'Otomatis via Gateway WA Server'
-                  : 'Mode Tautan Manual (set FONNTE_TOKEN / WA_GATEWAY_URL di Vercel untuk kirim otomatis)'}
+                  ? 'Gateway WA Server + Tautan wa.me'
+                  : 'Tautan WhatsApp Admin (wa.me)'}
               </strong>
             </p>
           </div>
@@ -1051,14 +1078,14 @@ export function AdminConsole({
         <div className="max-h-52 overflow-y-auto divide-y divide-[#233A2B]/10 border-t border-[#233A2B]/12">
           {snapshot.reminderLogs.length === 0 ? (
             <p className="py-4 text-xs text-[#233A2B]/65 text-center">
-              Belum ada log pengiriman OTP atau reminder antrian berikutnya.
+              Belum ada antrean pesan reminder WhatsApp dari Admin hari ini.
             </p>
           ) : (
             snapshot.reminderLogs.slice(0, 12).map((log) => (
               <div key={log.reminderId} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
                   <span className="font-mono-tabular font-bold text-[#FF3B1A] mr-2">
-                    {log.type === 'OTP_LOGIN' ? 'OTP' : 'NEXT'}
+                    NEXT
                   </span>
                   <span className="font-semibold text-[#233A2B]">{log.recipientName}</span>
                   <span className="text-[#233A2B]/60 ml-1.5 font-mono-tabular">

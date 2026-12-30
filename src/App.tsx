@@ -8,6 +8,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Award,
   BarChart3,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   LogIn,
@@ -112,6 +113,7 @@ export default function App() {
       }
 
       if (
+        authUser.role === 'ADMIN' &&
         incomingReminderId &&
         incomingReminderId !== lastReminderIdRef.current &&
         next.latestReminder
@@ -120,14 +122,16 @@ export default function App() {
         const statusLabel =
           next.latestReminder.status === 'SENT'
             ? 'terkirim'
-            : 'siap dikirim via wa.me';
+            : 'siap dikirim dari Admin via WhatsApp';
         showToast(
           'success',
-          `Reminder WA untuk ${next.latestReminder.recipientName} (#1) ${statusLabel}.`,
+          `Reminder WA untuk ${next.latestReminder.recipientName} ${statusLabel}.`,
         );
+      } else if (incomingReminderId) {
+        lastReminderIdRef.current = incomingReminderId;
       }
     },
-    [showToast],
+    [showToast, authUser.role],
   );
 
   const loadSnapshotNow = useCallback(async () => {
@@ -347,8 +351,20 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom Auth Action: Login (Public) vs Logout (SMT / Admin) */}
-        <div className="pt-3 border-t border-[#EADBBF]/18">
+        {/* Bottom Actions: PDF Manual + Login (Public) vs Logout (SMT / Admin) */}
+        <div className="pt-3 border-t border-[#EADBBF]/18 space-y-2">
+          <a
+            href="/Panduan-Penggunaan-BUDDY-QUEUE.pdf"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Unduh Modul Panduan (PDF)"
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-2xl text-xs font-semibold text-[#EADBBF]/80 hover:bg-[#EADBBF]/12 hover:text-[#EADBBF] transition-colors whitespace-nowrap ${
+              sidebarCollapsed ? 'justify-center px-0' : ''
+            }`}
+          >
+            <BookOpen className="w-4 h-4 text-[#EADBBF]/75 shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">Panduan PDF</span>}
+          </a>
           {authUser.role === 'DISPLAY' ? (
             <button
               type="button"

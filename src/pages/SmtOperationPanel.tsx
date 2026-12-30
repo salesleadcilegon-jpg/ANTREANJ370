@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   CheckCircle2,
   Clock,
   KeyRound,
@@ -159,7 +160,7 @@ export function SmtOperationPanel({
             Masuk dengan Akun SMT Anda
           </h1>
           <p className="text-sm text-[#233A2B]/80 leading-relaxed">
-            Panel SMT hanya dapat dikontrol secara pribadi oleh masing-masing SMT yang sedang login menggunakan lokasi GPS dan kode OTP WhatsApp.
+            Panel SMT hanya dapat dikontrol secara pribadi oleh masing-masing SMT yang sedang login menggunakan lokasi GPS dan password akun (awal: Employee ID).
             {authUser.role === 'ADMIN'
               ? ' Anda sedang login sebagai Admin — gunakan menu Admin untuk memulai Buddy atas nama urutan #1/#2 yang belum klik.'
               : ''}
@@ -310,7 +311,16 @@ export function SmtOperationPanel({
           </h1>
         </div>
 
-        <div className="hidden sm:block">
+        <div className="hidden sm:flex items-center gap-2.5">
+          <a
+            href="/Panduan-Penggunaan-BUDDY-QUEUE.pdf"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F6EEE0] border border-[#233A2B]/20 hover:border-[#FF3B1A] text-xs font-bold text-[#233A2B] transition-colors whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#FF3B1A]" />
+            Panduan PDF
+          </a>
           <Button3D
             variant="ghost"
             size="sm"

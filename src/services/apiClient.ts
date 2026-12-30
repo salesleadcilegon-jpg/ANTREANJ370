@@ -51,33 +51,6 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   return apiFetch<AuthStatusResponse>('/api/auth/status');
 }
 
-export interface RequestOtpResponse {
-  ok: boolean;
-  maskedPhone: string;
-  savedWhatsapp?: boolean;
-  waSavedToSheet?: boolean;
-  deliveryStatus: 'SENT' | 'PENDING_MANUAL' | 'FAILED' | 'SKIPPED_NO_PHONE';
-  deliveryMode: 'AUTO_GATEWAY' | 'MANUAL_WA_LINK';
-  provider: string;
-  waLink: string;
-  expiresInSeconds: number;
-  message: string;
-  previewOtp?: string;
-}
-
-export async function apiRequestSmtOtp(params: {
-  employeeId: string;
-  latitude: number;
-  longitude: number;
-  accuracyMeters?: number;
-  whatsappNumber?: string;
-}): Promise<RequestOtpResponse> {
-  return apiFetch<RequestOtpResponse>('/api/auth/request-otp', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  });
-}
-
 export async function claimAdminPasscode(passcode: string): Promise<{
   ok: boolean;
   token: string;
@@ -96,10 +69,8 @@ export async function claimAdminPasscode(passcode: string): Promise<{
 
 export async function loginWithRole(params: {
   role: 'ADMIN' | 'SMT' | 'DISPLAY';
-  authMode?: 'PASSWORD' | 'OTP';
   password?: string;
   passcode?: string;
-  otpCode?: string;
   employeeId?: string;
   latitude?: number;
   longitude?: number;
@@ -218,12 +189,20 @@ export async function apiCompleteBuddy(params: {
   return res.snapshot;
 }
 
-export async function apiResendNextReminder(): Promise<{
+export async function apiResendNextReminder(employeeId?: string): Promise<{
   ok: boolean;
+  reminder?: {
+    reminderId: string;
+    status: string;
+    waLink: string;
+    recipientName: string;
+    recipientEmployeeId: string;
+  };
   snapshot: PublicQueueSnapshot;
 }> {
   return apiFetch('/api/admin/reminder/resend', {
     method: 'POST',
+    body: JSON.stringify(employeeId ? { employeeId } : {}),
   });
 }
 
