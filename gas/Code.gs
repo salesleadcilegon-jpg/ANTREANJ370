@@ -279,11 +279,20 @@ function doPost(e) {
         var useDisplay = name === 'SMT_MASTER' || name === 'SYSTEM_SETTINGS';
         var range = sh.getRange(1, 1, sh.getLastRow(), Math.max(width, sh.getLastColumn()));
         var vals = useDisplay ? range.getDisplayValues() : range.getValues();
-        allData[name] = vals.map(function (row) {
-          return row.slice(0, width).map(function (cell) {
-            return cell instanceof Date
-              ? Utilities.formatDate(cell, TIMEZONE, "yyyy-MM-dd'T'HH:mm:ss+07:00")
-              : String(cell === null || cell === undefined ? '' : cell).trim();
+        var dateColIdx = name === 'DAILY_QUEUE' || name === 'DAILY_REPORT'
+          ? 0
+          : name === 'BUDDY_SESSIONS'
+            ? 1
+            : name === 'TRANSACTIONS'
+              ? 2
+              : -1;
+        allData[name] = vals.map(function (row, rowIdx) {
+          return row.slice(0, width).map(function (cell, colIdx) {
+            if (cell instanceof Date) {
+              var fmt = rowIdx > 0 && colIdx === dateColIdx ? 'yyyy-MM-dd' : "yyyy-MM-dd'T'HH:mm:ss+07:00";
+              return Utilities.formatDate(cell, TIMEZONE, fmt);
+            }
+            return String(cell === null || cell === undefined ? '' : cell).trim();
           });
         });
       });
@@ -465,6 +474,12 @@ function overwriteSheetRows_(sheet, headers, rows) {
     if (name === 'SYSTEM_SETTINGS' || name === 'SMT_MASTER') {
       // Force plain text '@' so Indonesian-locale Sheets never mangles coordinates or WA numbers
       fullRange.setNumberFormat('@');
+    } else if (name === 'DAILY_QUEUE' || name === 'DAILY_REPORT') {
+      sheet.getRange(1, 1, allRows.length, 1).setNumberFormat('@');
+    } else if (name === 'BUDDY_SESSIONS') {
+      sheet.getRange(1, 2, allRows.length, 1).setNumberFormat('@');
+    } else if (name === 'TRANSACTIONS') {
+      sheet.getRange(1, 3, allRows.length, 1).setNumberFormat('@');
     }
     fullRange.setValues(allRows);
     var headerRange = sheet.getRange(1, 1, 1, headers.length);

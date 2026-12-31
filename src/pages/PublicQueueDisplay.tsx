@@ -3,26 +3,38 @@ import {
   Clock,
   Maximize2,
   Minimize2,
-  Move3d,
+  PauseCircle,
+  RefreshCw,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import type { PublicQueueSnapshot, StandbySlotCode } from '../types/buddyQueue';
 import { ROTATION_ORDER } from '../shared/queueLogic';
 import { formatDurationSeconds, getWibParts } from '../utils/wibTime';
-import { QueueStage3D, type Card3DSmtData } from '../components/QueueStage3D';
 import { SmtAvatar } from '../components/SmtAvatar';
 
 interface PublicQueueDisplayProps {
   snapshot: PublicQueueSnapshot;
   onReplayTeaser: () => void;
+  onRefresh: () => Promise<void> | void;
+}
+
+function formatWibClockShort(iso: string | undefined): string {
+  if (!iso) return '—';
+  const match = iso.match(/T(\d{2}:\d{2})/);
+  if (match) return `${match[1]} WIB`;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return `${getWibParts(parsed).time.slice(0, 5)} WIB`;
 }
 
 export function PublicQueueDisplay({
   snapshot,
   onReplayTeaser,
+  onRefresh,
 }: PublicQueueDisplayProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [clockWib, setClockWib] = useState(() => getWibParts(new Date()));
 
   useEffect(() => {
@@ -39,7 +51,6 @@ export function PublicQueueDisplay({
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
-
 
   const smtLookup = useMemo(
     () => new Map(snapshot.smtMaster.map((s) => [s.employeeId, s])),
@@ -69,37 +80,10 @@ export function PublicQueueDisplay({
     [snapshot.settings.slots, nextSlot],
   );
 
-  const cards3d = useMemo<Card3DSmtData[]>(() => {
-    return snapshot.waitingQueue.slice(0, 6).map((q, idx) => {
-      const m = smtLookup.get(q.employeeId);
-      return {
-        employeeId: q.employeeId,
-        smtName: q.smtName,
-        photoUrl: m?.photoUrl ?? '',
-        queueRank: idx + 1,
-        queueNumber: q.queueNumber,
-        specialty: m?.specialty ?? 'Sales Marketing Team',
-        assignedSlot: idx === 0 && nextSlot ? nextSlot : 'FIFO',
-        isFront: idx === 0,
-      };
-    });
-  }, [snapshot.waitingQueue, smtLookup, nextSlot]);
-
-  const spotlightSmt = useMemo(() => {
-    if (inspectedId) {
-      const match = snapshot.waitingQueue.find((q) => q.employeeId === inspectedId);
-      if (match) return match;
-    }
-    return snapshot.waitingQueue[0] ?? null;
-  }, [snapshot.waitingQueue, inspectedId]);
-
-  const spotlightMaster = spotlightSmt ? smtLookup.get(spotlightSmt.employeeId) : undefined;
-  const spotlightRank = spotlightSmt
-    ? snapshot.waitingQueue.findIndex((q) => q.employeeId === spotlightSmt.employeeId) + 1
-    : 0;
-  const upcomingQueue = snapshot.waitingQueue.slice(1, 9);
-  const isQueueCompletelyEmpty =
-    snapshot.waitingQueue.length === 0 && snapshot.activeSessions.length === 0;
+  const isQueueEmpty =
+    snapshot.waitingQueue.length === 0 &&
+    snapshot.activeSessions.length === 0 &&
+    snapshot.pausedQueue.length === 0;
 
   const handleToggleFullscreen = async () => {
     try {
@@ -113,39 +97,59 @@ export function PublicQueueDisplay({
     }
   };
 
-  return (
-    <div className="relative min-h-screen w-full overflow-hidden flex flex-col justify-between px-4 sm:px-7 pt-4 sm:pt-5 pb-4 sm:pb-5 pointer-events-none">
-      {/* Interactive 3D Moving SMT Photo Cards Stage */}
-      <QueueStage3D
-        cards={cards3d}
-        selectedEmployeeId={inspectedId}
-        occupiedSlots={snapshot.activeSessions.map((s) => s.standbySlot)}
-        nextSlot={nextSlot}
-        onSelectCard={(id) => setInspectedId((prev) => (prev === id ? null : id))}
-      />
+  const handleManualRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      window.setTimeout(() => setRefreshing(false), 300);
+    }
+  };
 
-      {/* Top Display Info & WhatsApp Reminder Bar */}
-      <div className="relative z-20 flex flex-wrap items-center justify-between gap-4">
-        <div className="pointer-events-auto rounded-2xl glass-panel px-4 py-2.5">
-          <p className="text-[11px] font-bold tracking-wider text-[#FF3B1A] uppercase">
-            {snapshot.settings.storeName} · Antrian FIFO 3D
-          </p>
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg sm:text-xl font-bold text-[#233A2B] tracking-tight">
-              Tampilan Antrian Langsung
-            </h1>
-            <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-medium text-[#233A2B]/70">
-              <Move3d className="w-3.5 h-3.5 text-[#FF3B1A]" />
-              Geser atau klik kartu 3D
+  const nowMs = Date.now();
+
+  return (
+    <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-8 space-y-6">
+      {/* Top Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#233A2B]/14 pb-5">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-[#233A2B]/70">
+            <span className="font-semibold text-[#FF3B1A]">{snapshot.settings.storeName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-tabular">{clockWib.date}</span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1 font-mono-tabular text-[#233A2B] font-semibold">
+              <Clock className="w-3.5 h-3.5 text-[#FF3B1A]" />
+              {clockWib.time} WIB
             </span>
+            <span aria-hidden="true">·</span>
+            <span>Tutup {snapshot.settings.closingTimeWib} WIB</span>
           </div>
+          <h1 className="text-2xl sm:text-3xl font-display font-extrabold tracking-tight text-[#233A2B]">
+            Daftar Antrian Layanan
+          </h1>
+          <p className="text-xs sm:text-sm text-[#233A2B]/75">
+            Urutan FIFO mengikuti waktu absen login SMT. Saat #1 mulai Buddy, urutan #2 naik ke #1; setelah selesai (berhasil atau pending), SMT kembali ke urutan terakhir.
+          </p>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 max-w-full">
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleManualRefresh()}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/90 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#233A2B]/45 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            aria-label="Muat ulang daftar antrian"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#233A2B] ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+
           <button
             type="button"
             onClick={onReplayTeaser}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#FF3B1A]/70 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/90 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#FF3B1A]/70 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             aria-label="Putar Teaser Pembuka"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#FF3B1A]" />
@@ -155,228 +159,357 @@ export function PublicQueueDisplay({
           <button
             type="button"
             onClick={handleToggleFullscreen}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FAF4E9]/95 border border-[#233A2B]/18 text-xs font-semibold text-[#233A2B] hover:border-[#FF3B1A]/70 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#233A2B] text-[#EADBBF] text-xs font-semibold hover:bg-[#1A2D21] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             aria-label={isFullscreen ? 'Keluar Fullscreen' : 'Mode Fullscreen'}
           >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             <span>{isFullscreen ? 'Keluar' : 'Fullscreen'}</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* Mobile Unobstructed 3D Stage Window so moving 3D SMT photo cards remain visible above cards */}
-      <div className="lg:hidden min-h-[160px] sm:min-h-[220px] pointer-events-none" aria-hidden="true" />
-
-      {/* Middle Zone: Keep Center 3D Photo Cards Unobstructed + Compact Right Queue Rail */}
-      <div className="relative z-10 my-3 sm:my-4 flex flex-col lg:flex-row items-end lg:items-center justify-between gap-4 sm:gap-5 flex-1">
-        {/* Bottom-Left Compact Spotlight Readout */}
-        <div className="pointer-events-auto w-full lg:w-80 self-end">
-          {spotlightSmt ? (
-            <div className="rounded-2xl glass-panel p-4">
-              <div className="flex items-center justify-between text-[11px] mb-2.5">
-                <span className="font-bold tracking-wider text-[#FF3B1A] uppercase">
-                  {spotlightRank === 1 ? 'Giliran #1 · Siap Tugas' : `Inspeksi Posisi #${spotlightRank}`}
-                </span>
-                <span className="font-mono-tabular font-semibold text-[#233A2B]/70">
-                  {spotlightSmt.employeeId}
-                </span>
-              </div>
-              <div className="flex items-center gap-3.5">
-                <SmtAvatar
-                  name={spotlightSmt.smtName}
-                  photoUrl={spotlightMaster?.photoUrl}
-                  employeeId={spotlightSmt.employeeId}
-                  size="md"
-                  highlight={spotlightRank === 1}
-                />
-                <div className="min-w-0">
-                  <h2 className="text-base font-bold text-[#233A2B] truncate">
-                    {spotlightSmt.smtName}
-                  </h2>
-                  <p className="text-xs text-[#233A2B]/70 truncate">
-                    {spotlightMaster?.specialty || 'Sales Marketing Team'}
-                  </p>
-                  <p className="mt-1 text-xs font-bold text-[#FF3B1A]">
-                    {spotlightRank === 1
-                      ? nextSlot
-                        ? `${nextSlot} · ${nextSlotConfig?.entranceName}`
-                        : 'Menunggu Slot Tersedia'
-                      : `Urutan FIFO #${spotlightSmt.queueNumber}`}
-                  </p>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-2xl glass-panel p-4 space-y-1">
-              <div className="text-[11px] font-bold tracking-wider text-[#FF3B1A] uppercase">
-                {snapshot.settings.systemStatus === 'OPEN'
-                  ? 'Antrian Harian Kosong'
-                  : `Status Operasional: ${snapshot.settings.systemStatus}`}
-              </div>
-              <p className="text-xs font-medium text-[#233A2B]/80 leading-relaxed">
-                {snapshot.settings.systemStatus === 'OPEN'
-                  ? isQueueCompletelyEmpty
-                    ? 'Belum ada SMT login & absen GPS hari ini.'
-                    : 'Semua SMT yang sudah login sedang melayani customer.'
-                  : `Tutup operasional ${snapshot.settings.closingTimeWib} WIB.`}
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Right Side: Next 5-10 SMT Queue Cards */}
-        <div className="pointer-events-auto w-full lg:w-80 rounded-2xl glass-panel p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-xs font-bold tracking-wider text-[#233A2B] uppercase">
-              Antrian Berikutnya ({upcomingQueue.length})
-            </h3>
-            <span className="text-[11px] font-mono-tabular font-semibold text-[#233A2B]/65">
-              Total: {snapshot.waitingQueue.length}
-            </span>
+      {/* Active Buddy / Standby Slots Row (L1-A -> L1-B -> L2-A) */}
+      <section aria-label="Posisi Pos Standby" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-[#233A2B]">
+            Posisi Standby &amp; Buddy Aktif
+          </h2>
+          <div className="text-xs text-[#233A2B]/70 font-mono-tabular">
+            <span>{snapshot.activeSessions.length} / 3 Slot Terisi</span>
+            <span className="mx-1.5" aria-hidden="true">·</span>
+            <span>Rotasi Berikutnya: <strong className="text-[#233A2B]">{nextSlot ?? 'Penuh'}</strong></span>
           </div>
-
-          {upcomingQueue.length === 0 ? (
-            <div className="py-5 text-center text-xs text-[#233A2B]/65">
-              {isQueueCompletelyEmpty
-                ? 'Belum ada SMT login & absen GPS hari ini.'
-                : 'Belum ada SMT tambahan di daftar tunggu.'}
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
-              {upcomingQueue.map((item, idx) => {
-                const m = smtLookup.get(item.employeeId);
-                const isSelected = inspectedId === item.employeeId;
-                return (
-                  <button
-                    key={item.queueId}
-                    type="button"
-                    onClick={() =>
-                      setInspectedId((prev) => (prev === item.employeeId ? null : item.employeeId))
-                    }
-                    className={`w-full text-left flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#233A2B] border-[#FF3B1A] text-[#EADBBF]'
-                        : 'bg-white/80 border-[#233A2B]/12 hover:border-[#233A2B]/35 text-[#233A2B]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-5 text-xs font-mono-tabular font-bold text-[#FF3B1A] shrink-0">
-                        #{idx + 2}
-                      </span>
-                      <SmtAvatar
-                        name={item.smtName}
-                        photoUrl={m?.photoUrl}
-                        employeeId={item.employeeId}
-                        size="sm"
-                      />
-                      <div className="min-w-0">
-                        <div className={`text-xs font-bold truncate ${isSelected ? 'text-[#EADBBF]' : 'text-[#233A2B]'}`}>
-                          {item.smtName}
-                        </div>
-                        <div className={`text-[11px] font-mono-tabular ${isSelected ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/60'}`}>
-                          {item.employeeId} · Seq #{item.queueNumber}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
         </div>
-      </div>
 
-      {/* BOTTOM: Entrance 1 (2 slots), Entrance 2 (1 slot), Active Buddy Count, WIB Clock */}
-      <div className="relative z-10 pointer-events-auto grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch">
-        <div className="xl:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-3.5 min-w-0">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           {ROTATION_ORDER.map((slotCode) => {
             const active = occupiedSlotMap.get(slotCode);
-            const isNext = nextSlot === slotCode;
+            const activeMaster = active ? smtLookup.get(active.employeeId) : undefined;
+            const isNext = nextSlot === slotCode && !active;
             const slotCfg = snapshot.settings.slots.find((s) => s.slotCode === slotCode);
             const elapsedSec = active
-              ? Math.max(0, Math.floor((Date.now() - Date.parse(active.startTime)) / 1000))
+              ? Math.max(0, Math.floor((nowMs - Date.parse(active.startTime)) / 1000))
               : 0;
 
             return (
               <div
                 key={slotCode}
-                className={`rounded-2xl border p-3.5 transition-colors backdrop-blur-md shadow-sm min-w-0 ${
+                className={`rounded-2xl border p-4 transition-colors min-w-0 flex flex-col justify-between gap-3 ${
                   active
-                    ? 'bg-[#FFE4DE]/95 border-[#FF3B1A]/75'
+                    ? 'bg-[#FFE8E3] border-[#FF3B1A]/50 text-[#233A2B]'
                     : isNext
                       ? 'bg-[#233A2B] border-[#233A2B] text-[#EADBBF]'
-                      : 'bg-[#FAF4E9]/92 border-[#233A2B]/15'
+                      : 'bg-white/85 border-[#233A2B]/14 text-[#233A2B]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                  <span
-                    className={`font-mono-tabular font-bold shrink-0 ${
-                      isNext && !active ? 'text-[#EADBBF]' : 'text-[#233A2B]'
-                    }`}
-                  >
-                    {slotCode}
-                  </span>
-                  <span
-                    className={`text-[11px] truncate ${
-                      active
-                        ? 'text-[#B8250D] font-bold'
-                        : isNext
-                          ? 'text-[#FF3B1A] font-bold'
-                          : 'text-[#233A2B]/55 font-semibold'
-                    }`}
-                  >
-                    {active ? 'SEDANG BUDDY' : isNext ? 'ROTASI NEXT' : 'STANDBY'}
-                  </span>
-                </div>
-                <div
-                  className={`text-[11px] mb-1.5 truncate ${
-                    isNext && !active ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/65'
-                  }`}
-                >
-                  {slotCfg?.entranceName ??
-                    (slotCode === 'L2-A' ? 'Gate Entrance 2, Floor 2' : 'Gate Entrance 1, Floor 1')}
-                </div>
-                {active ? (
-                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#FF3B1A]/25">
-                    <span className="text-xs font-bold text-[#233A2B] truncate">
-                      {active.smtName}
-                    </span>
-                    <span className="text-xs font-mono-tabular font-bold text-[#B8250D] shrink-0">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono-tabular text-base font-extrabold">
+                        {slotCode}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold ${
+                          active
+                            ? 'text-[#B8250D]'
+                            : isNext
+                              ? 'text-[#FF8A75]'
+                              : 'text-[#233A2B]/60'
+                        }`}
+                      >
+                        {active ? 'Sedang Buddy' : isNext ? 'Giliran Berikutnya' : 'Standby'}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs truncate mt-0.5 ${
+                        isNext ? 'text-[#EADBBF]/75' : 'text-[#233A2B]/65'
+                      }`}
+                    >
+                      {slotCfg?.entranceName ??
+                        (slotCode === 'L2-A' ? 'Gate Entrance 2, Floor 2' : 'Gate Entrance 1, Floor 1')}
+                    </p>
+                  </div>
+                  {active && (
+                    <span className="font-mono-tabular text-sm font-bold text-[#B8250D] shrink-0">
                       {formatDurationSeconds(elapsedSec)}
                     </span>
+                  )}
+                </div>
+
+                {active ? (
+                  <div className="flex items-center gap-3 pt-2.5 border-t border-[#FF3B1A]/20 min-w-0">
+                    <SmtAvatar
+                      name={active.smtName}
+                      photoUrl={activeMaster?.photoUrl}
+                      employeeId={active.employeeId}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#233A2B] truncate">
+                        {active.smtName}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-[#233A2B]/70">
+                        {active.employeeId} · Mulai {formatWibClockShort(active.startTime)}
+                      </div>
+                    </div>
                   </div>
                 ) : (
                   <div
-                    className={`pt-1.5 border-t text-[11px] truncate ${
+                    className={`pt-2.5 border-t text-xs truncate ${
                       isNext
-                        ? 'border-[#EADBBF]/20 text-[#EADBBF]/85'
-                        : 'border-[#233A2B]/10 text-[#233A2B]/70'
+                        ? 'border-[#EADBBF]/18 text-[#EADBBF]/80'
+                        : 'border-[#233A2B]/10 text-[#233A2B]/65'
                     }`}
                   >
-                    {slotCfg?.shortLabel} · Siap Menerima SMT
+                    {slotCfg?.shortLabel || `Pos ${slotCode}`} · Siap menerima giliran
                   </div>
                 )}
               </div>
             );
           })}
         </div>
+      </section>
 
-        <div className="xl:col-span-4 rounded-2xl glass-panel p-3.5 flex flex-col justify-between min-w-0">
-          <div className="flex items-center justify-between gap-2 text-xs text-[#233A2B]/75">
-            <span className="font-medium">Buddy Aktif</span>
-            <span className="font-mono-tabular font-bold text-[#FF3B1A] shrink-0">
-              {snapshot.activeSessions.length} / 3 Slot
-            </span>
+      {/* Primary Clean FIFO Queue List */}
+      <section
+        aria-label="Daftar Urutan Antrian FIFO"
+        className="rounded-2xl bg-white/88 border border-[#233A2B]/14 overflow-hidden"
+      >
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[#233A2B]/12 flex flex-wrap items-center justify-between gap-2 bg-[#FAF4E9]/80">
+          <div className="flex items-center gap-2 min-w-0">
+            <Users className="w-4 h-4 text-[#FF3B1A] shrink-0" />
+            <h2 className="text-sm sm:text-base font-bold text-[#233A2B]">
+              Antrian Menunggu
+            </h2>
           </div>
-          <div className="my-1.5 flex items-center gap-2 text-lg sm:text-xl font-bold font-mono-tabular text-[#233A2B] whitespace-nowrap">
-            <Clock className="w-4 h-4 text-[#FF3B1A] shrink-0" />
-            <span>{clockWib.time} WIB</span>
-          </div>
-          <div className="text-[11px] text-[#233A2B]/65 font-mono-tabular truncate">
-            {clockWib.date} · Tutup {snapshot.settings.closingTimeWib} WIB
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#233A2B]/70 font-mono-tabular">
+            <span>Menunggu: <strong className="text-[#233A2B]">{snapshot.waitingQueue.length}</strong></span>
+            <span aria-hidden="true">·</span>
+            <span>Buddy: <strong className="text-[#233A2B]">{snapshot.activeSessions.length}</strong></span>
+            {snapshot.pausedQueue.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Dijeda: <strong className="text-[#233A2B]">{snapshot.pausedQueue.length}</strong></span>
+              </>
+            )}
           </div>
         </div>
-      </div>
+
+        {snapshot.waitingQueue.length === 0 ? (
+          <div className="px-6 py-12 text-center space-y-2">
+            <div className="text-sm font-bold text-[#233A2B]">
+              {snapshot.settings.systemStatus !== 'OPEN'
+                ? `Operasional ${snapshot.settings.systemStatus}`
+                : isQueueEmpty
+                  ? 'Belum Ada SMT di Antrian Hari Ini'
+                  : 'Semua SMT Sedang Melayani / Dijeda'}
+            </div>
+            <p className="text-xs sm:text-sm text-[#233A2B]/65 max-w-md mx-auto">
+              {snapshot.settings.systemStatus !== 'OPEN'
+                ? `Antrian layanan sudah ditutup sesuai batas waktu operasional ${snapshot.settings.closingTimeWib} WIB.`
+                : isQueueEmpty
+                  ? 'Daftar antrian otomatis terisi sesuai urutan saat SMT melakukan login dan absensi GPS di area toko.'
+                  : 'SMT yang menyelesaikan sesi Buddy akan otomatis kembali ke urutan terakhir daftar ini.'}
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Mobile Clean List Rows (zero horizontal overflow on 390px phones) */}
+            <ul className="md:hidden divide-y divide-[#233A2B]/10">
+              {snapshot.waitingQueue.map((entry, idx) => {
+                const rank = idx + 1;
+                const isFirst = rank === 1;
+                const master = smtLookup.get(entry.employeeId);
+                return (
+                  <li
+                    key={entry.queueId}
+                    className={`px-4 py-3 flex items-center justify-between gap-3 ${
+                      isFirst ? 'bg-[#FFEFE9]' : 'bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`font-mono-tabular text-base font-extrabold w-7 shrink-0 ${
+                          isFirst ? 'text-[#FF3B1A]' : 'text-[#233A2B]/80'
+                        }`}
+                      >
+                        #{rank}
+                      </span>
+                      <SmtAvatar
+                        name={entry.smtName}
+                        photoUrl={master?.photoUrl}
+                        employeeId={entry.employeeId}
+                        size="sm"
+                        highlight={isFirst}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#233A2B] truncate">
+                          {entry.smtName}
+                        </div>
+                        <div className="text-[11px] font-mono-tabular text-[#233A2B]/65 truncate">
+                          {entry.employeeId}
+                          <span className="mx-1" aria-hidden="true">·</span>
+                          <span>Tiket #{entry.queueNumber}</span>
+                          {isFirst && (
+                            <>
+                              <span className="mx-1" aria-hidden="true">·</span>
+                              <span className="text-[#C82A0E] font-bold">
+                                {nextSlot ?? 'Tunggu Slot'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      {isFirst ? (
+                        <span className="text-[11px] font-bold text-[#C82A0E] whitespace-nowrap">
+                          Berikutnya
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-mono-tabular text-[#233A2B]/60 whitespace-nowrap">
+                          {formatWibClockShort(entry.updatedAt || entry.createdAt).replace(' WIB', '')}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Desktop Full Queue Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#233A2B]/12 text-[11px] font-semibold text-[#233A2B]/65 bg-[#FAF4E9]/45">
+                    <th className="py-2.5 pl-5 pr-2 w-16">Urutan</th>
+                    <th className="py-2.5 px-3">Nama SMT</th>
+                    <th className="py-2.5 px-3">Divisi</th>
+                    <th className="py-2.5 px-3">Masuk / Kembali</th>
+                    <th className="py-2.5 pl-3 pr-5 text-right">Status &amp; Pos</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#233A2B]/10">
+                  {snapshot.waitingQueue.map((entry, idx) => {
+                    const rank = idx + 1;
+                    const isFirst = rank === 1;
+                    const master = smtLookup.get(entry.employeeId);
+                    return (
+                      <tr
+                        key={entry.queueId}
+                        className={`transition-colors ${
+                          isFirst
+                            ? 'bg-[#FFEFE9] hover:bg-[#FFE6DC]'
+                            : 'hover:bg-[#FAF4E9]/70'
+                        }`}
+                      >
+                        <td className="py-3 pl-5 pr-2 align-middle">
+                          <span
+                            className={`font-mono-tabular text-lg font-extrabold ${
+                              isFirst ? 'text-[#FF3B1A]' : 'text-[#233A2B]/80'
+                            }`}
+                          >
+                            #{rank}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 align-middle">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <SmtAvatar
+                              name={entry.smtName}
+                              photoUrl={master?.photoUrl}
+                              employeeId={entry.employeeId}
+                              size="sm"
+                              highlight={isFirst}
+                            />
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-[#233A2B] truncate">
+                                {entry.smtName}
+                              </div>
+                              <div className="text-[11px] font-mono-tabular text-[#233A2B]/65">
+                                {entry.employeeId}
+                                <span className="mx-1" aria-hidden="true">·</span>
+                                <span>Tiket #{entry.queueNumber}</span>
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 align-middle text-xs text-[#233A2B]/75 truncate max-w-[200px]">
+                          {master?.specialty || 'Sales Marketing Team'}
+                        </td>
+                        <td className="py-3 px-3 align-middle text-xs font-mono-tabular text-[#233A2B]/70 whitespace-nowrap">
+                          {formatWibClockShort(entry.updatedAt || entry.createdAt)}
+                        </td>
+                        <td className="py-3 pl-3 pr-5 align-middle text-right whitespace-nowrap">
+                          {isFirst ? (
+                            <div className="inline-flex flex-col items-end">
+                              <span className="text-xs font-bold text-[#C82A0E]">
+                                Giliran Berikutnya
+                              </span>
+                              <span className="text-[11px] font-mono-tabular text-[#233A2B]/75">
+                                {nextSlot ? `${nextSlot} · ${nextSlotConfig?.shortLabel || ''}` : 'Menunggu slot kosong'}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-xs font-medium text-[#233A2B]/65">
+                              Menunggu (#{rank})
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* Paused SMT Subsection (shown only when at least one SMT is paused) */}
+      {snapshot.pausedQueue.length > 0 && (
+        <section
+          aria-label="SMT Sedang Istirahat atau Dijeda"
+          className="rounded-2xl bg-[#FAF4E9]/85 border border-[#233A2B]/14 overflow-hidden"
+        >
+          <div className="px-4 sm:px-5 py-3 border-b border-[#233A2B]/12 flex items-center gap-2">
+            <PauseCircle className="w-4 h-4 text-[#233A2B]/70 shrink-0" />
+            <h2 className="text-sm font-bold text-[#233A2B]">
+              Sedang Dijeda / Istirahat ({snapshot.pausedQueue.length})
+            </h2>
+          </div>
+          <ul className="divide-y divide-[#233A2B]/10">
+            {snapshot.pausedQueue.map((entry) => {
+              const master = smtLookup.get(entry.employeeId);
+              return (
+                <li
+                  key={entry.queueId}
+                  className="px-4 sm:px-5 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <SmtAvatar
+                      name={entry.smtName}
+                      photoUrl={master?.photoUrl}
+                      employeeId={entry.employeeId}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-[#233A2B] truncate">
+                        {entry.smtName}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-[#233A2B]/60">
+                        {entry.employeeId} · Tiket #{entry.queueNumber}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-xs font-medium text-[#233A2B]/65 whitespace-nowrap">
+                    Dijeda
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

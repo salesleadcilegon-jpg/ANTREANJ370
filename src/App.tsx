@@ -11,9 +11,9 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ListOrdered,
   LogIn,
   LogOut,
-  MonitorPlay,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -34,11 +34,11 @@ interface NavItem {
   id: AppView;
   label: string;
   shortLabel: string;
-  icon: typeof MonitorPlay;
+  icon: typeof ListOrdered;
 }
 
 const PUBLIC_AND_ADMIN_NAV: NavItem[] = [
-  { id: 'display', label: '3D Display', shortLabel: 'Display', icon: MonitorPlay },
+  { id: 'display', label: 'List Antrian', shortLabel: 'Antrian', icon: ListOrdered },
   { id: 'smt', label: 'Panel SMT', shortLabel: 'SMT', icon: UserCheck },
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: BarChart3 },
   { id: 'capaian', label: 'Capaian SMT', shortLabel: 'Capaian', icon: Award },
@@ -48,7 +48,7 @@ const PUBLIC_AND_ADMIN_NAV: NavItem[] = [
 // Dedicated SMT session navigation: strictly NO Admin menu or Admin login button
 const SMT_ONLY_NAV: NavItem[] = [
   { id: 'smt', label: 'Panel SMT', shortLabel: 'Panel', icon: UserCheck },
-  { id: 'display', label: 'Antrian 3D', shortLabel: 'Antrian', icon: MonitorPlay },
+  { id: 'display', label: 'List Antrian', shortLabel: 'Antrian', icon: ListOrdered },
   { id: 'dashboard', label: 'Dashboard Saya', shortLabel: 'Performa', icon: BarChart3 },
   { id: 'capaian', label: 'Capaian SMT', shortLabel: 'Capaian', icon: Award },
 ];
@@ -74,7 +74,7 @@ export default function App() {
   const [authModalDefaultTab, setAuthModalDefaultTab] = useState<'SMT' | 'ADMIN' | 'DISPLAY'>('SMT');
   const [authUser, setAuthUser] = useState<AuthSessionUser>({
     role: 'DISPLAY',
-    displayName: 'Public 3D Display',
+    displayName: 'Public Queue Display',
   });
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -134,26 +134,30 @@ export default function App() {
     [showToast, authUser.role],
   );
 
-  const loadSnapshotNow = useCallback(async () => {
-    if (pollInFlightRef.current) return;
-    pollInFlightRef.current = true;
-    try {
-      const snap = await fetchSnapshot();
-      handleSnapshotIncoming(snap);
-    } catch (err) {
-      consecutiveFailuresRef.current += 1;
-      if (consecutiveFailuresRef.current >= 2) {
-        setSyncError(err instanceof Error ? err.message : 'Koneksi sinkronisasi terputus.');
+  const loadSnapshotNow = useCallback(
+    async (forceFresh = false) => {
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      try {
+        const snap = await fetchSnapshot(forceFresh);
+        handleSnapshotIncoming(snap);
+      } catch (err) {
+        consecutiveFailuresRef.current += 1;
+        if (consecutiveFailuresRef.current >= 2) {
+          setSyncError(err instanceof Error ? err.message : 'Koneksi sinkronisasi terputus.');
+        }
+      } finally {
+        pollInFlightRef.current = false;
       }
-    } finally {
-      pollInFlightRef.current = false;
-    }
-  }, [handleSnapshotIncoming]);
+    },
+    [handleSnapshotIncoming],
+  );
 
-  // Initial one-time snapshot fetch on mount (no continuous refresh on non-dashboard views)
+  // Single fresh snapshot fetch on mount & when switching menu tabs
+  // (continuous SSE + polling stays scoped strictly to Dashboard)
   useEffect(() => {
     void loadSnapshotNow();
-  }, [loadSnapshotNow]);
+  }, [activeView, loadSnapshotNow]);
 
   // Realtime SSE stream (/api/stream) + 2.5s polling + focus re-sync ONLY on the Dashboard page
   useEffect(() => {
@@ -262,7 +266,7 @@ export default function App() {
     } catch {
       setAuthToken(null);
     }
-    setAuthUser({ role: 'DISPLAY', displayName: 'Public 3D Display' });
+    setAuthUser({ role: 'DISPLAY', displayName: 'Public Queue Display' });
     setActiveView('display');
     showToast('success', 'Anda telah keluar dari sesi login.');
   }, [showToast]);
@@ -483,6 +487,7 @@ export default function App() {
           <PublicQueueDisplay
             snapshot={snapshot}
             onReplayTeaser={() => setShowIntro(true)}
+            onRefresh={() => loadSnapshotNow(true)}
           />
         ) : activeView === 'smt' ? (
           <SmtOperationPanel

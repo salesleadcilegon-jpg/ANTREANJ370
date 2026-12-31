@@ -149,9 +149,10 @@ export async function apiSyncAllFromSheet(
   });
 }
 
-export async function fetchSnapshot(): Promise<PublicQueueSnapshot> {
+export async function fetchSnapshot(forceFresh = false): Promise<PublicQueueSnapshot> {
+  const freshParam = forceFresh ? '&fresh=1' : '';
   const res = await apiFetch<{ ok: boolean; snapshot: PublicQueueSnapshot }>(
-    `/api/state?t=${Date.now()}`,
+    `/api/state?t=${Date.now()}${freshParam}`,
     { cache: 'no-store' },
   );
   return res.snapshot;

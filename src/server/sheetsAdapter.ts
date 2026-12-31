@@ -483,13 +483,104 @@ export function mergeSmtMasterPreserveWhatsapp(
   });
 }
 
+/**
+ * Normalizes date values coming back from Google Sheets / Apps Script / gviz CSV
+ * into strict YYYY-MM-DD (Asia/Jakarta WIB).
+ * Handles: "2026-12-30", "2026-12-30T00:00:00+07:00", "2026-12-29T18:00:00.000Z",
+ * "2026-12-30 00:00:00", "30/12/2026", "12/30/2026".
+ */
+export function normalizeSheetDate(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+
+  // ISO timestamp with explicit offset or Z
+  const isoWithTz = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}/.test(s);
+  if (isoWithTz) {
+    // If already +07:00 (WIB), trust the date prefix directly
+    if (/\+07:?00$/i.test(s)) return s.slice(0, 10);
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getWibParts(parsed).date;
+    }
+    return s.slice(0, 10);
+  }
+
+  // "YYYY-MM-DD HH:mm:ss" or "YYYY/MM/DD"
+  const ymdMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (ymdMatch) {
+    const y = ymdMatch[1];
+    const m = ymdMatch[2].padStart(2, '0');
+    const d = ymdMatch[3].padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  // "DD/MM/YYYY" (Indonesian Sheets default) or "MM/DD/YYYY" (US gviz)
+  const slashMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b/);
+  if (slashMatch) {
+    const a = Number(slashMatch[1]);
+    const b = Number(slashMatch[2]);
+    const y = slashMatch[3];
+    let day: number;
+    let month: number;
+    if (a > 12 && b <= 12) {
+      day = a;
+      month = b;
+    } else if (b > 12 && a <= 12) {
+      month = a;
+      day = b;
+    } else {
+      // Default to Indonesian DD/MM/YYYY
+      day = a;
+      month = b;
+    }
+    return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  }
+
+  return s;
+}
+
+function parseTimestampMs(ts: string | null | undefined): number {
+  if (!ts) return 0;
+  const parsed = Date.parse(ts);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function maxQueueActivityMs(db: BuddyQueueDatabase, opDate: string): number {
+  let maxMs = 0;
+  for (const q of db.dailyQueue) {
+    if (q.date === opDate) {
+      maxMs = Math.max(maxMs, parseTimestampMs(q.updatedAt), parseTimestampMs(q.createdAt));
+    }
+  }
+  for (const s of db.buddySessions) {
+    if (s.date === opDate) {
+      maxMs = Math.max(maxMs, parseTimestampMs(s.endTime), parseTimestampMs(s.startTime));
+    }
+  }
+  return maxMs;
+}
+
 export function mergeRemoteAndLocalDb(
   localDb: BuddyQueueDatabase,
   remoteDb: BuddyQueueDatabase,
 ): BuddyQueueDatabase {
-  const merged = structuredClone(remoteDb);
+  const localOp = normalizeSheetDate(localDb.settings.operationalDate) || localDb.settings.operationalDate;
+  const remoteOp = normalizeSheetDate(remoteDb.settings.operationalDate) || remoteDb.settings.operationalDate;
+
+  // If local is on a strictly newer operational day (e.g. local rolled over before remote synced), keep local as base
+  const localIsNewerDay = Boolean(localOp && remoteOp && localOp > remoteOp);
+  const remoteIsNewerDay = Boolean(localOp && remoteOp && remoteOp > localOp);
+  const sameDay = !localIsNewerDay && !remoteIsNewerDay;
+
+  const merged = structuredClone(localIsNewerDay ? localDb : remoteDb);
+  merged.settings.operationalDate = localIsNewerDay ? localOp : remoteOp || localOp;
+
   // Never overwrite a populated WA number with an empty string from a stale remote read
-  merged.smtMaster = mergeSmtMasterPreserveWhatsapp(remoteDb.smtMaster, localDb.smtMaster);
+  merged.smtMaster = mergeSmtMasterPreserveWhatsapp(
+    remoteDb.smtMaster.length > 0 ? remoteDb.smtMaster : localDb.smtMaster,
+    localDb.smtMaster,
+  );
   // Sanitize coordinates/radius defensively
   const safeCoords = sanitizeStoreCoordinates(
     merged.settings.storeLatitude,
@@ -499,32 +590,154 @@ export function mergeRemoteAndLocalDb(
   merged.settings.storeLongitude = safeCoords.longitude;
   merged.settings.checkInRadiusMeters = sanitizeRadiusMeters(merged.settings.checkInRadiusMeters);
 
-  // Keep today's valid local queue/sessions if remote temporarily came back empty for the same operational day
-  const sameDay = remoteDb.settings.operationalDate === localDb.settings.operationalDate;
+  // Union-merge historical reports (prefer FINALIZED over IN_PROGRESS / PENDING_RECONCILIATION)
+  const reportByDate = new Map<string, DailyReportRecord>();
+  const rankReport = (r: DailyReportRecord) =>
+    r.reportStatus === 'FINALIZED' ? 3 : r.reportStatus === 'PENDING_RECONCILIATION' ? 2 : 1;
+  for (const r of [...localDb.dailyReports, ...remoteDb.dailyReports]) {
+    const d = normalizeSheetDate(r.date) || r.date;
+    const normalized = { ...r, date: d };
+    const existing = reportByDate.get(d);
+    if (!existing || rankReport(normalized) >= rankReport(existing)) {
+      reportByDate.set(d, normalized);
+    }
+  }
+  merged.dailyReports = Array.from(reportByDate.values()).sort((a, b) =>
+    b.date.localeCompare(a.date),
+  );
+
+  // Union-merge transactions by transactionId
+  const txById = new Map<string, TransactionRecord>();
+  for (const t of [...localDb.transactions, ...remoteDb.transactions]) {
+    const d = normalizeSheetDate(t.date) || t.date;
+    txById.set(t.transactionId, { ...t, date: d });
+  }
+  merged.transactions = Array.from(txById.values()).sort(
+    (a, b) => parseTimestampMs(b.transactionTime) - parseTimestampMs(a.transactionTime),
+  );
+
+  // Union-merge buddySessions by sessionId (prefer completed/cancelled/unfinished over active)
+  const sessionRank = (s: BuddySessionRecord) =>
+    s.sessionStatus === 'COMPLETED'
+      ? 4
+      : s.sessionStatus === 'CANCELLED'
+        ? 3
+        : s.sessionStatus === 'UNFINISHED'
+          ? 2
+          : 1;
+  const sessionById = new Map<string, BuddySessionRecord>();
+  for (const s of [...localDb.buddySessions, ...remoteDb.buddySessions]) {
+    const d = normalizeSheetDate(s.date) || s.date;
+    const normalized = { ...s, date: d };
+    const existing = sessionById.get(normalized.sessionId);
+    if (!existing) {
+      sessionById.set(normalized.sessionId, normalized);
+      continue;
+    }
+    const rNew = sessionRank(normalized);
+    const rOld = sessionRank(existing);
+    if (rNew > rOld) {
+      sessionById.set(normalized.sessionId, normalized);
+    } else if (
+      rNew === rOld &&
+      parseTimestampMs(normalized.endTime || normalized.startTime) >=
+        parseTimestampMs(existing.endTime || existing.startTime)
+    ) {
+      sessionById.set(normalized.sessionId, normalized);
+    }
+  }
+  merged.buddySessions = Array.from(sessionById.values()).sort(
+    (a, b) => parseTimestampMs(b.startTime) - parseTimestampMs(a.startTime),
+  );
+
+  // Normalize & union-merge dailyQueue by (date, employeeId) so concurrent logins never wipe each other
+  const cleanRemoteQueue = filterOrphanedDummyQueue(
+    remoteDb.dailyQueue.map((q) => ({ ...q, date: normalizeSheetDate(q.date) || q.date })),
+    merged.smtMaster,
+  );
+  const cleanLocalQueue = filterOrphanedDummyQueue(
+    localDb.dailyQueue.map((q) => ({ ...q, date: normalizeSheetDate(q.date) || q.date })),
+    merged.smtMaster,
+  );
+
+  const queueByKey = new Map<string, DailyQueueEntry>();
+  const upsertQueue = (entry: DailyQueueEntry) => {
+    const key = `${entry.date}::${entry.employeeId.toUpperCase()}`;
+    const existing = queueByKey.get(key);
+    if (!existing) {
+      queueByKey.set(key, entry);
+      return;
+    }
+    const tNew = parseTimestampMs(entry.updatedAt) || parseTimestampMs(entry.createdAt);
+    const tOld = parseTimestampMs(existing.updatedAt) || parseTimestampMs(existing.createdAt);
+    if (tNew > tOld) {
+      queueByKey.set(key, entry);
+    } else if (tNew === tOld && entry.queueNumber > existing.queueNumber) {
+      queueByKey.set(key, entry);
+    }
+  };
+
+  for (const q of cleanRemoteQueue) upsertQueue(q);
+  for (const q of cleanLocalQueue) upsertQueue(q);
+
+  // Resolve rare concurrent duplicate queueNumber ties for the active operational day deterministically by createdAt
+  const opDate = merged.settings.operationalDate;
+  const allMergedQueue = Array.from(queueByKey.values());
+  const todayEntries = allMergedQueue
+    .filter((q) => q.date === opDate)
+    .sort((a, b) => {
+      if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber;
+      const ca = parseTimestampMs(a.createdAt);
+      const cb = parseTimestampMs(b.createdAt);
+      if (ca !== cb) return ca - cb;
+      return a.employeeId.localeCompare(b.employeeId);
+    });
+
+  // Only reassign duplicate numbers if two entries share the exact same queueNumber
+  const usedNums = new Set<number>();
+  let nextSeq = Math.max(
+    localDb.nextQueueSequence,
+    remoteDb.nextQueueSequence,
+    todayEntries.reduce((m, q) => Math.max(m, q.queueNumber), 0) + 1,
+    1,
+  );
+  for (const entry of todayEntries) {
+    if (usedNums.has(entry.queueNumber)) {
+      entry.queueNumber = nextSeq++;
+    }
+    usedNums.add(entry.queueNumber);
+  }
+
+  merged.dailyQueue = allMergedQueue;
+  merged.nextQueueSequence = nextSeq;
+
+  // Pick nextDispatchIndex from the side with the latest operational activity today
   if (sameDay) {
-    const remoteValidQueue = filterOrphanedDummyQueue(remoteDb.dailyQueue, merged.smtMaster);
-    const localValidQueue = filterOrphanedDummyQueue(localDb.dailyQueue, merged.smtMaster);
-    if (remoteValidQueue.length === 0 && localValidQueue.length > 0) {
-      merged.dailyQueue = localValidQueue;
-      merged.nextQueueSequence = Math.max(merged.nextQueueSequence, localDb.nextQueueSequence);
+    const localActivity = maxQueueActivityMs(localDb, opDate);
+    const remoteActivity = maxQueueActivityMs(remoteDb, opDate);
+    const localSessionsToday = localDb.buddySessions.filter((s) => s.date === opDate).length;
+    const remoteSessionsToday = remoteDb.buddySessions.filter((s) => s.date === opDate).length;
+    if (localSessionsToday > remoteSessionsToday || (localSessionsToday === remoteSessionsToday && localActivity > remoteActivity)) {
+      merged.settings.nextDispatchIndex = localDb.settings.nextDispatchIndex;
     } else {
-      merged.dailyQueue = remoteValidQueue;
+      merged.settings.nextDispatchIndex = remoteDb.settings.nextDispatchIndex;
     }
-    if (remoteDb.buddySessions.length === 0 && localDb.buddySessions.length > 0) {
-      merged.buddySessions = localDb.buddySessions;
-    }
-    if (remoteDb.transactions.length === 0 && localDb.transactions.length > 0) {
-      merged.transactions = localDb.transactions;
-    }
-    if (merged.announcements.length === 0 && localDb.announcements.length > 0) {
-      merged.announcements = localDb.announcements;
-    }
-  } else {
-    merged.dailyQueue = filterOrphanedDummyQueue(remoteDb.dailyQueue, merged.smtMaster);
+  }
+
+  if (merged.announcements.length === 0 && localDb.announcements.length > 0) {
+    merged.announcements = localDb.announcements;
   }
   if (merged.smtSalesMtd.length === 0 && localDb.smtSalesMtd.length > 0) {
     merged.smtSalesMtd = localDb.smtSalesMtd;
   }
+  if ((merged.reminderLogs?.length ?? 0) === 0 && (localDb.reminderLogs?.length ?? 0) > 0) {
+    merged.reminderLogs = localDb.reminderLogs;
+  }
+
+  // Merge processedOpIds for idempotency across serverless instances
+  const opSet = new Set([...localDb.processedOpIds, ...remoteDb.processedOpIds]);
+  merged.processedOpIds = Array.from(opSet).slice(-500);
+  merged.stateVersion = Math.max(localDb.stateVersion, remoteDb.stateVersion);
   return merged;
 }
 
@@ -533,7 +746,7 @@ function isHeaderRow(row: string[] | undefined, keyword: RegExp): boolean {
   return keyword.test(row[0] ?? '');
 }
 
-function buildDatabaseFromTabRows(
+export function buildDatabaseFromTabRows(
   tabRows: Record<string, string[][]>,
   fallbackBase: BuddyQueueDatabase,
 ): BuddyQueueDatabase {
@@ -582,8 +795,11 @@ function buildDatabaseFromTabRows(
     if (key === 'report_status' && (val === 'IN_PROGRESS' || val === 'FINALIZED')) {
       db.settings.reportStatus = val;
     }
-    if (key === 'operational_date' && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
-      db.settings.operationalDate = val;
+    if (key === 'operational_date') {
+      const normalizedOp = normalizeSheetDate(val);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedOp)) {
+        db.settings.operationalDate = normalizedOp;
+      }
     }
     if (key === 'last_closing_timestamp') {
       db.settings.lastClosingTimestamp = val || null;
@@ -615,7 +831,7 @@ function buildDatabaseFromTabRows(
   for (let i = 0; i < queueRows.length; i++) {
     const r = queueRows[i];
     if (i === 0 && isHeaderRow(r, /^date$/i)) continue;
-    const date = (r[0] ?? '').trim();
+    const date = normalizeSheetDate(r[0]);
     const queueId = (r[1] ?? '').trim();
     const employeeId = (r[2] ?? '').trim().toUpperCase();
     const smtName = (r[3] ?? '').trim();
@@ -660,7 +876,7 @@ function buildDatabaseFromTabRows(
     const r = sessionRows[i];
     if (i === 0 && isHeaderRow(r, /^session[_\s]?id$/i)) continue;
     const sessionId = (r[0] ?? '').trim();
-    const date = (r[1] ?? '').trim();
+    const date = normalizeSheetDate(r[1]);
     const employeeId = (r[2] ?? '').trim().toUpperCase();
     if (!sessionId || !date || !employeeId) continue;
     const slotRaw = (r[5] ?? 'L1-A').trim().toUpperCase();
@@ -702,7 +918,7 @@ function buildDatabaseFromTabRows(
     if (i === 0 && isHeaderRow(r, /^transaction[_\s]?id$/i)) continue;
     const transactionId = (r[0] ?? '').trim();
     const sessionId = (r[1] ?? '').trim();
-    const date = (r[2] ?? '').trim();
+    const date = normalizeSheetDate(r[2]);
     const employeeId = (r[3] ?? '').trim().toUpperCase();
     const transactionValue = Number(String(r[5] ?? '0').replace(/[^\d.-]/g, ''));
     if (!transactionId || !sessionId || !employeeId || !Number.isFinite(transactionValue)) continue;
@@ -734,7 +950,7 @@ function buildDatabaseFromTabRows(
   for (let i = 0; i < reportRows.length; i++) {
     const r = reportRows[i];
     if (i === 0 && isHeaderRow(r, /^date$/i)) continue;
-    const date = (r[0] ?? '').trim();
+    const date = normalizeSheetDate(r[0]);
     if (!date) continue;
     parsedReports.push({
       date,
@@ -1253,30 +1469,46 @@ export async function saveSmtWhatsappToGas(
 }
 
 let lastRemoteRefreshMs = 0;
-const REMOTE_REFRESH_INTERVAL_MS = 3000;
+const REMOTE_REFRESH_INTERVAL_MS = 2500;
 
 export async function readEnvelope(options?: {
   refreshRemoteIfStale?: boolean;
+  forceRemoteRefresh?: boolean;
 }): Promise<PersistedEnvelope> {
   return runSerialized(async () => {
     const env = await ensureLocalDataFile();
     const mode = getPersistenceMode();
-    if (
-      options?.refreshRemoteIfStale &&
-      IS_SERVERLESS &&
-      (mode === 'gas_lockservice' || mode === 'google_sheets') &&
-      Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS
-    ) {
+    const canSyncRemote = mode === 'gas_lockservice' || mode === 'google_sheets';
+    const shouldRefresh =
+      canSyncRemote &&
+      (options?.forceRemoteRefresh ||
+        (options?.refreshRemoteIfStale &&
+          Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS));
+    if (shouldRefresh) {
       lastRemoteRefreshMs = Date.now();
       const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
       if (hydrated?.ok) {
+        const prevSerialized = JSON.stringify({
+          q: env.db.dailyQueue,
+          s: env.db.buddySessions,
+          t: env.db.transactions,
+          r: env.db.dailyReports,
+          op: env.db.settings.operationalDate,
+          idx: env.db.settings.nextDispatchIndex,
+        });
         const merged = mergeRemoteAndLocalDb(env.db, hydrated.db);
-        const remoteCount = merged.buddySessions.length + merged.dailyQueue.length;
-        const localCount = env.db.buddySessions.length + env.db.dailyQueue.length;
-        if (
-          merged.stateVersion >= env.db.stateVersion ||
-          remoteCount >= localCount
-        ) {
+        const nextSerialized = JSON.stringify({
+          q: merged.dailyQueue,
+          s: merged.buddySessions,
+          t: merged.transactions,
+          r: merged.dailyReports,
+          op: merged.settings.operationalDate,
+          idx: merged.settings.nextDispatchIndex,
+        });
+        if (nextSerialized !== prevSerialized || merged.stateVersion > env.db.stateVersion) {
+          if (nextSerialized !== prevSerialized && merged.stateVersion <= env.db.stateVersion) {
+            merged.stateVersion = env.db.stateVersion + 1;
+          }
           env.db = merged;
           await writeLocalEnvelope(env);
         }
@@ -1307,11 +1539,26 @@ async function replicateExternally(db: BuddyQueueDatabase): Promise<void> {
 
 export async function mutateEnvelope<T>(
   mutator: (env: PersistedEnvelope) => Promise<{ envelope: PersistedEnvelope; result: T; changed: boolean }>,
+  options?: { skipRemoteMerge?: boolean },
 ): Promise<T> {
   return runSerialized(async () => {
     const current = await ensureLocalDataFile();
+    const mode = getPersistenceMode();
+    // Always pull & union-merge remote state before mutating so concurrent serverless instances
+    // never overwrite each other's queue entries or reset the daily queue to empty.
+    if (!options?.skipRemoteMerge && (mode === 'gas_lockservice' || mode === 'google_sheets')) {
+      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+      if (hydrated?.ok) {
+        current.db = mergeRemoteAndLocalDb(current.db, hydrated.db);
+        lastRemoteRefreshMs = Date.now();
+      }
+    }
+    const evaluated = evaluateClosingAndRollover(current.db, new Date(), 'SYSTEM_CLOCK');
+    if (evaluated.changed) {
+      current.db = evaluated.db;
+    }
     const { envelope, result, changed } = await mutator(current);
-    if (changed) {
+    if (changed || evaluated.changed) {
       await writeLocalEnvelope(envelope);
       await replicateExternally(envelope.db);
     }

@@ -6374,6 +6374,10 @@ function completeBuddySession(inputDb, params) {
     (q) => q.date === db.settings.operationalDate && q.employeeId === session.employeeId
   );
   if (isSameDayAndOpen) {
+    const maxQueueNum = db.dailyQueue.filter((q) => q.date === db.settings.operationalDate).reduce((max, q) => Math.max(max, q.queueNumber), 0);
+    if (db.nextQueueSequence <= maxQueueNum) {
+      db.nextQueueSequence = maxQueueNum + 1;
+    }
     const newSeq = db.nextQueueSequence++;
     if (existingQueueRow) {
       existingQueueRow.queueNumber = newSeq;
@@ -6540,6 +6544,10 @@ function registerSmtToQueue(inputDb, params) {
   );
   if (alreadyQueued) {
     return { ok: false, db, code: "DUPLICATE_QUEUE", error: `${smt.smtName} sudah terdaftar di antrian hari ini.` };
+  }
+  const maxQueueNum = db.dailyQueue.filter((q) => q.date === db.settings.operationalDate).reduce((max, q) => Math.max(max, q.queueNumber), 0);
+  if (db.nextQueueSequence <= maxQueueNum) {
+    db.nextQueueSequence = maxQueueNum + 1;
   }
   const seq = db.nextQueueSequence++;
   const entry = {
@@ -7263,9 +7271,78 @@ function mergeSmtMasterPreserveWhatsapp(primary, fallback) {
     return kept ? { ...rec, whatsappNumber: kept } : rec;
   });
 }
+function normalizeSheetDate(raw) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const isoWithTz = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}/.test(s);
+  if (isoWithTz) {
+    if (/\+07:?00$/i.test(s)) return s.slice(0, 10);
+    const parsed = new Date(s);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getWibParts(parsed).date;
+    }
+    return s.slice(0, 10);
+  }
+  const ymdMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (ymdMatch) {
+    const y = ymdMatch[1];
+    const m = ymdMatch[2].padStart(2, "0");
+    const d = ymdMatch[3].padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  const slashMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b/);
+  if (slashMatch) {
+    const a = Number(slashMatch[1]);
+    const b = Number(slashMatch[2]);
+    const y = slashMatch[3];
+    let day;
+    let month;
+    if (a > 12 && b <= 12) {
+      day = a;
+      month = b;
+    } else if (b > 12 && a <= 12) {
+      month = a;
+      day = b;
+    } else {
+      day = a;
+      month = b;
+    }
+    return `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+  return s;
+}
+function parseTimestampMs(ts) {
+  if (!ts) return 0;
+  const parsed = Date.parse(ts);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function maxQueueActivityMs(db, opDate) {
+  let maxMs = 0;
+  for (const q of db.dailyQueue) {
+    if (q.date === opDate) {
+      maxMs = Math.max(maxMs, parseTimestampMs(q.updatedAt), parseTimestampMs(q.createdAt));
+    }
+  }
+  for (const s of db.buddySessions) {
+    if (s.date === opDate) {
+      maxMs = Math.max(maxMs, parseTimestampMs(s.endTime), parseTimestampMs(s.startTime));
+    }
+  }
+  return maxMs;
+}
 function mergeRemoteAndLocalDb(localDb, remoteDb) {
-  const merged = structuredClone(remoteDb);
-  merged.smtMaster = mergeSmtMasterPreserveWhatsapp(remoteDb.smtMaster, localDb.smtMaster);
+  const localOp = normalizeSheetDate(localDb.settings.operationalDate) || localDb.settings.operationalDate;
+  const remoteOp = normalizeSheetDate(remoteDb.settings.operationalDate) || remoteDb.settings.operationalDate;
+  const localIsNewerDay = Boolean(localOp && remoteOp && localOp > remoteOp);
+  const remoteIsNewerDay = Boolean(localOp && remoteOp && remoteOp > localOp);
+  const sameDay = !localIsNewerDay && !remoteIsNewerDay;
+  const merged = structuredClone(localIsNewerDay ? localDb : remoteDb);
+  merged.settings.operationalDate = localIsNewerDay ? localOp : remoteOp || localOp;
+  merged.smtMaster = mergeSmtMasterPreserveWhatsapp(
+    remoteDb.smtMaster.length > 0 ? remoteDb.smtMaster : localDb.smtMaster,
+    localDb.smtMaster
+  );
   const safeCoords = sanitizeStoreCoordinates(
     merged.settings.storeLatitude,
     merged.settings.storeLongitude
@@ -7273,31 +7350,121 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
   merged.settings.storeLatitude = safeCoords.latitude;
   merged.settings.storeLongitude = safeCoords.longitude;
   merged.settings.checkInRadiusMeters = sanitizeRadiusMeters(merged.settings.checkInRadiusMeters);
-  const sameDay = remoteDb.settings.operationalDate === localDb.settings.operationalDate;
+  const reportByDate = /* @__PURE__ */ new Map();
+  const rankReport = (r) => r.reportStatus === "FINALIZED" ? 3 : r.reportStatus === "PENDING_RECONCILIATION" ? 2 : 1;
+  for (const r of [...localDb.dailyReports, ...remoteDb.dailyReports]) {
+    const d = normalizeSheetDate(r.date) || r.date;
+    const normalized = { ...r, date: d };
+    const existing = reportByDate.get(d);
+    if (!existing || rankReport(normalized) >= rankReport(existing)) {
+      reportByDate.set(d, normalized);
+    }
+  }
+  merged.dailyReports = Array.from(reportByDate.values()).sort(
+    (a, b) => b.date.localeCompare(a.date)
+  );
+  const txById = /* @__PURE__ */ new Map();
+  for (const t of [...localDb.transactions, ...remoteDb.transactions]) {
+    const d = normalizeSheetDate(t.date) || t.date;
+    txById.set(t.transactionId, { ...t, date: d });
+  }
+  merged.transactions = Array.from(txById.values()).sort(
+    (a, b) => parseTimestampMs(b.transactionTime) - parseTimestampMs(a.transactionTime)
+  );
+  const sessionRank = (s) => s.sessionStatus === "COMPLETED" ? 4 : s.sessionStatus === "CANCELLED" ? 3 : s.sessionStatus === "UNFINISHED" ? 2 : 1;
+  const sessionById = /* @__PURE__ */ new Map();
+  for (const s of [...localDb.buddySessions, ...remoteDb.buddySessions]) {
+    const d = normalizeSheetDate(s.date) || s.date;
+    const normalized = { ...s, date: d };
+    const existing = sessionById.get(normalized.sessionId);
+    if (!existing) {
+      sessionById.set(normalized.sessionId, normalized);
+      continue;
+    }
+    const rNew = sessionRank(normalized);
+    const rOld = sessionRank(existing);
+    if (rNew > rOld) {
+      sessionById.set(normalized.sessionId, normalized);
+    } else if (rNew === rOld && parseTimestampMs(normalized.endTime || normalized.startTime) >= parseTimestampMs(existing.endTime || existing.startTime)) {
+      sessionById.set(normalized.sessionId, normalized);
+    }
+  }
+  merged.buddySessions = Array.from(sessionById.values()).sort(
+    (a, b) => parseTimestampMs(b.startTime) - parseTimestampMs(a.startTime)
+  );
+  const cleanRemoteQueue = filterOrphanedDummyQueue(
+    remoteDb.dailyQueue.map((q) => ({ ...q, date: normalizeSheetDate(q.date) || q.date })),
+    merged.smtMaster
+  );
+  const cleanLocalQueue = filterOrphanedDummyQueue(
+    localDb.dailyQueue.map((q) => ({ ...q, date: normalizeSheetDate(q.date) || q.date })),
+    merged.smtMaster
+  );
+  const queueByKey = /* @__PURE__ */ new Map();
+  const upsertQueue = (entry) => {
+    const key = `${entry.date}::${entry.employeeId.toUpperCase()}`;
+    const existing = queueByKey.get(key);
+    if (!existing) {
+      queueByKey.set(key, entry);
+      return;
+    }
+    const tNew = parseTimestampMs(entry.updatedAt) || parseTimestampMs(entry.createdAt);
+    const tOld = parseTimestampMs(existing.updatedAt) || parseTimestampMs(existing.createdAt);
+    if (tNew > tOld) {
+      queueByKey.set(key, entry);
+    } else if (tNew === tOld && entry.queueNumber > existing.queueNumber) {
+      queueByKey.set(key, entry);
+    }
+  };
+  for (const q of cleanRemoteQueue) upsertQueue(q);
+  for (const q of cleanLocalQueue) upsertQueue(q);
+  const opDate = merged.settings.operationalDate;
+  const allMergedQueue = Array.from(queueByKey.values());
+  const todayEntries = allMergedQueue.filter((q) => q.date === opDate).sort((a, b) => {
+    if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber;
+    const ca = parseTimestampMs(a.createdAt);
+    const cb = parseTimestampMs(b.createdAt);
+    if (ca !== cb) return ca - cb;
+    return a.employeeId.localeCompare(b.employeeId);
+  });
+  const usedNums = /* @__PURE__ */ new Set();
+  let nextSeq = Math.max(
+    localDb.nextQueueSequence,
+    remoteDb.nextQueueSequence,
+    todayEntries.reduce((m, q) => Math.max(m, q.queueNumber), 0) + 1,
+    1
+  );
+  for (const entry of todayEntries) {
+    if (usedNums.has(entry.queueNumber)) {
+      entry.queueNumber = nextSeq++;
+    }
+    usedNums.add(entry.queueNumber);
+  }
+  merged.dailyQueue = allMergedQueue;
+  merged.nextQueueSequence = nextSeq;
   if (sameDay) {
-    const remoteValidQueue = filterOrphanedDummyQueue(remoteDb.dailyQueue, merged.smtMaster);
-    const localValidQueue = filterOrphanedDummyQueue(localDb.dailyQueue, merged.smtMaster);
-    if (remoteValidQueue.length === 0 && localValidQueue.length > 0) {
-      merged.dailyQueue = localValidQueue;
-      merged.nextQueueSequence = Math.max(merged.nextQueueSequence, localDb.nextQueueSequence);
+    const localActivity = maxQueueActivityMs(localDb, opDate);
+    const remoteActivity = maxQueueActivityMs(remoteDb, opDate);
+    const localSessionsToday = localDb.buddySessions.filter((s) => s.date === opDate).length;
+    const remoteSessionsToday = remoteDb.buddySessions.filter((s) => s.date === opDate).length;
+    if (localSessionsToday > remoteSessionsToday || localSessionsToday === remoteSessionsToday && localActivity > remoteActivity) {
+      merged.settings.nextDispatchIndex = localDb.settings.nextDispatchIndex;
     } else {
-      merged.dailyQueue = remoteValidQueue;
+      merged.settings.nextDispatchIndex = remoteDb.settings.nextDispatchIndex;
     }
-    if (remoteDb.buddySessions.length === 0 && localDb.buddySessions.length > 0) {
-      merged.buddySessions = localDb.buddySessions;
-    }
-    if (remoteDb.transactions.length === 0 && localDb.transactions.length > 0) {
-      merged.transactions = localDb.transactions;
-    }
-    if (merged.announcements.length === 0 && localDb.announcements.length > 0) {
-      merged.announcements = localDb.announcements;
-    }
-  } else {
-    merged.dailyQueue = filterOrphanedDummyQueue(remoteDb.dailyQueue, merged.smtMaster);
+  }
+  if (merged.announcements.length === 0 && localDb.announcements.length > 0) {
+    merged.announcements = localDb.announcements;
   }
   if (merged.smtSalesMtd.length === 0 && localDb.smtSalesMtd.length > 0) {
     merged.smtSalesMtd = localDb.smtSalesMtd;
   }
+  if ((merged.reminderLogs?.length ?? 0) === 0 && (localDb.reminderLogs?.length ?? 0) > 0) {
+    merged.reminderLogs = localDb.reminderLogs;
+  }
+  const opSet = /* @__PURE__ */ new Set([...localDb.processedOpIds, ...remoteDb.processedOpIds]);
+  merged.processedOpIds = Array.from(opSet).slice(-500);
+  merged.stateVersion = Math.max(localDb.stateVersion, remoteDb.stateVersion);
   return merged;
 }
 function isHeaderRow(row, keyword) {
@@ -7342,8 +7509,11 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
     if (key === "report_status" && (val === "IN_PROGRESS" || val === "FINALIZED")) {
       db.settings.reportStatus = val;
     }
-    if (key === "operational_date" && /^\d{4}-\d{2}-\d{2}$/.test(val)) {
-      db.settings.operationalDate = val;
+    if (key === "operational_date") {
+      const normalizedOp = normalizeSheetDate(val);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(normalizedOp)) {
+        db.settings.operationalDate = normalizedOp;
+      }
     }
     if (key === "last_closing_timestamp") {
       db.settings.lastClosingTimestamp = val || null;
@@ -7372,7 +7542,7 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
   for (let i = 0; i < queueRows.length; i++) {
     const r = queueRows[i];
     if (i === 0 && isHeaderRow(r, /^date$/i)) continue;
-    const date = (r[0] ?? "").trim();
+    const date = normalizeSheetDate(r[0]);
     const queueId = (r[1] ?? "").trim();
     const employeeId = (r[2] ?? "").trim().toUpperCase();
     const smtName = (r[3] ?? "").trim();
@@ -7408,7 +7578,7 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
     const r = sessionRows[i];
     if (i === 0 && isHeaderRow(r, /^session[_\s]?id$/i)) continue;
     const sessionId = (r[0] ?? "").trim();
-    const date = (r[1] ?? "").trim();
+    const date = normalizeSheetDate(r[1]);
     const employeeId = (r[2] ?? "").trim().toUpperCase();
     if (!sessionId || !date || !employeeId) continue;
     const slotRaw = (r[5] ?? "L1-A").trim().toUpperCase();
@@ -7443,7 +7613,7 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
     if (i === 0 && isHeaderRow(r, /^transaction[_\s]?id$/i)) continue;
     const transactionId = (r[0] ?? "").trim();
     const sessionId = (r[1] ?? "").trim();
-    const date = (r[2] ?? "").trim();
+    const date = normalizeSheetDate(r[2]);
     const employeeId = (r[3] ?? "").trim().toUpperCase();
     const transactionValue = Number(String(r[5] ?? "0").replace(/[^\d.-]/g, ""));
     if (!transactionId || !sessionId || !employeeId || !Number.isFinite(transactionValue)) continue;
@@ -7473,7 +7643,7 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
   for (let i = 0; i < reportRows.length; i++) {
     const r = reportRows[i];
     if (i === 0 && isHeaderRow(r, /^date$/i)) continue;
-    const date = (r[0] ?? "").trim();
+    const date = normalizeSheetDate(r[0]);
     if (!date) continue;
     parsedReports.push({
       date,
@@ -7896,19 +8066,38 @@ async function syncToGasLockService(db) {
   }
 }
 var lastRemoteRefreshMs = 0;
-var REMOTE_REFRESH_INTERVAL_MS = 3e3;
+var REMOTE_REFRESH_INTERVAL_MS = 2500;
 async function readEnvelope(options) {
   return runSerialized(async () => {
     const env2 = await ensureLocalDataFile();
     const mode = getPersistenceMode();
-    if (options?.refreshRemoteIfStale && IS_SERVERLESS && (mode === "gas_lockservice" || mode === "google_sheets") && Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS) {
+    const canSyncRemote = mode === "gas_lockservice" || mode === "google_sheets";
+    const shouldRefresh = canSyncRemote && (options?.forceRemoteRefresh || options?.refreshRemoteIfStale && Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS);
+    if (shouldRefresh) {
       lastRemoteRefreshMs = Date.now();
       const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
       if (hydrated?.ok) {
+        const prevSerialized = JSON.stringify({
+          q: env2.db.dailyQueue,
+          s: env2.db.buddySessions,
+          t: env2.db.transactions,
+          r: env2.db.dailyReports,
+          op: env2.db.settings.operationalDate,
+          idx: env2.db.settings.nextDispatchIndex
+        });
         const merged = mergeRemoteAndLocalDb(env2.db, hydrated.db);
-        const remoteCount = merged.buddySessions.length + merged.dailyQueue.length;
-        const localCount = env2.db.buddySessions.length + env2.db.dailyQueue.length;
-        if (merged.stateVersion >= env2.db.stateVersion || remoteCount >= localCount) {
+        const nextSerialized = JSON.stringify({
+          q: merged.dailyQueue,
+          s: merged.buddySessions,
+          t: merged.transactions,
+          r: merged.dailyReports,
+          op: merged.settings.operationalDate,
+          idx: merged.settings.nextDispatchIndex
+        });
+        if (nextSerialized !== prevSerialized || merged.stateVersion > env2.db.stateVersion) {
+          if (nextSerialized !== prevSerialized && merged.stateVersion <= env2.db.stateVersion) {
+            merged.stateVersion = env2.db.stateVersion + 1;
+          }
           env2.db = merged;
           await writeLocalEnvelope(env2);
         }
@@ -7935,11 +8124,23 @@ async function replicateExternally(db) {
     });
   }
 }
-async function mutateEnvelope(mutator) {
+async function mutateEnvelope(mutator, options) {
   return runSerialized(async () => {
     const current = await ensureLocalDataFile();
+    const mode = getPersistenceMode();
+    if (!options?.skipRemoteMerge && (mode === "gas_lockservice" || mode === "google_sheets")) {
+      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+      if (hydrated?.ok) {
+        current.db = mergeRemoteAndLocalDb(current.db, hydrated.db);
+        lastRemoteRefreshMs = Date.now();
+      }
+    }
+    const evaluated = evaluateClosingAndRollover(current.db, /* @__PURE__ */ new Date(), "SYSTEM_CLOCK");
+    if (evaluated.changed) {
+      current.db = evaluated.db;
+    }
     const { envelope, result, changed } = await mutator(current);
-    if (changed) {
+    if (changed || evaluated.changed) {
       await writeLocalEnvelope(envelope);
       await replicateExternally(envelope.db);
     }
@@ -33566,7 +33767,7 @@ function createApiHandler() {
           claimedSmtIds: Object.keys(env2.credentials.smtPinHashes),
           waGatewayConfigured: isWhatsAppGatewayConfigured(),
           reminderAccount: env2.db.reminderAccount,
-          user: user ? { role: user.role, displayName: user.displayName, employeeId: user.employeeId } : { role: "DISPLAY", displayName: "Public 3D Display" }
+          user: user ? { role: user.role, displayName: user.displayName, employeeId: user.employeeId } : { role: "DISPLAY", displayName: "Public Queue Display" }
         });
         return;
       }
@@ -33613,11 +33814,11 @@ function createApiHandler() {
         const passcode = typeof body.passcode === "string" ? body.passcode.trim() : "";
         const employeeId = typeof body.employeeId === "string" ? body.employeeId.trim() : "";
         if (role === "DISPLAY") {
-          const token = signAuthToken({ role: "DISPLAY", displayName: "Public 3D Display" });
+          const token = signAuthToken({ role: "DISPLAY", displayName: "Public Queue Display" });
           sendJson(res, 200, {
             ok: true,
             token,
-            user: { role: "DISPLAY", displayName: "Public 3D Display" }
+            user: { role: "DISPLAY", displayName: "Public Queue Display" }
           });
           return;
         }
@@ -33920,7 +34121,11 @@ function createApiHandler() {
         return;
       }
       if (method === "GET" && pathname === "/api/state") {
-        const env2 = await readEnvelope({ refreshRemoteIfStale: true });
+        const forceFresh = parsedUrl.searchParams.get("fresh") === "1";
+        const env2 = await readEnvelope({
+          refreshRemoteIfStale: true,
+          forceRemoteRefresh: forceFresh
+        });
         const user = extractBearerUser(req);
         const includeAudit = user?.role === "ADMIN";
         sendJson(res, 200, { ok: true, snapshot: buildPublicSnapshot(env2.db, includeAudit) });

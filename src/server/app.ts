@@ -276,7 +276,7 @@ export function createApiHandler(): ApiRequestHandler {
           reminderAccount: env.db.reminderAccount,
           user: user
             ? { role: user.role, displayName: user.displayName, employeeId: user.employeeId }
-            : { role: 'DISPLAY', displayName: 'Public 3D Display' },
+            : { role: 'DISPLAY', displayName: 'Public Queue Display' },
         });
         return;
       }
@@ -334,11 +334,11 @@ export function createApiHandler(): ApiRequestHandler {
         const employeeId = typeof body.employeeId === 'string' ? body.employeeId.trim() : '';
 
         if (role === 'DISPLAY') {
-          const token = signAuthToken({ role: 'DISPLAY', displayName: 'Public 3D Display' });
+          const token = signAuthToken({ role: 'DISPLAY', displayName: 'Public Queue Display' });
           sendJson(res, 200, {
             ok: true,
             token,
-            user: { role: 'DISPLAY', displayName: 'Public 3D Display' },
+            user: { role: 'DISPLAY', displayName: 'Public Queue Display' },
           });
           return;
         }
@@ -736,7 +736,11 @@ export function createApiHandler(): ApiRequestHandler {
 
       // Public state (always fresh, syncs cross-instance on serverless when external storage active)
       if (method === 'GET' && pathname === '/api/state') {
-        const env = await readEnvelope({ refreshRemoteIfStale: true });
+        const forceFresh = parsedUrl.searchParams.get('fresh') === '1';
+        const env = await readEnvelope({
+          refreshRemoteIfStale: true,
+          forceRemoteRefresh: forceFresh,
+        });
         const user = extractBearerUser(req);
         const includeAudit = user?.role === 'ADMIN';
         sendJson(res, 200, { ok: true, snapshot: buildPublicSnapshot(env.db, includeAudit) });

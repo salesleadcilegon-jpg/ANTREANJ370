@@ -296,3 +296,44 @@ test('Scenario 12: Next operational day clears queue (GPS login required), reset
   const waitingDay2 = getWaitingQueue(rolled.db);
   assert.equal(waitingDay2.length, 0);
 });
+
+test('FIFO cycle: #2 promotes to #1 on Buddy start; #1 returns to tail after SUCCESS or PENDING', () => {
+  const t0 = wibDate('2026-12-30', '10:00:00');
+  const db0 = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE.slice(0, 3) });
+  // Initial order: 101, 102, 103
+  assert.deepEqual(getWaitingQueue(db0).map((q) => q.employeeId), ['SMT-101', 'SMT-102', 'SMT-103']);
+
+  // 101 starts Buddy -> 102 moves up to #1, 103 moves to #2
+  const s1 = startBuddySession(db0, { employeeId: 'SMT-101', actor: 'SMT-101', now: t0 });
+  assert.equal(s1.ok, true);
+  assert.deepEqual(getWaitingQueue(s1.db).map((q) => q.employeeId), ['SMT-102', 'SMT-103']);
+
+  // 101 finishes with SUCCESS -> 101 re-enters at tail (102, 103, 101)
+  const c1 = completeBuddySession(s1.db, {
+    sessionId: s1.data!.sessionId,
+    outcome: 'SUCCESS',
+    transactionValue: 2500000,
+    actor: 'SMT-101',
+    now: wibDate('2026-12-30', '10:15:00'),
+  });
+  assert.equal(c1.ok, true);
+  assert.deepEqual(getWaitingQueue(c1.db).map((q) => q.employeeId), ['SMT-102', 'SMT-103', 'SMT-101']);
+
+  // Now 102 (promoted #1) starts Buddy -> 103 moves up to #1, 101 moves to #2
+  const s2 = startBuddySession(c1.db, { employeeId: 'SMT-102', actor: 'SMT-102', now: wibDate('2026-12-30', '10:16:00') });
+  assert.equal(s2.ok, true);
+  assert.deepEqual(getWaitingQueue(s2.db).map((q) => q.employeeId), ['SMT-103', 'SMT-101']);
+
+  // 102 finishes with PENDING / NO_TRANSACTION -> 102 re-enters at tail (103, 101, 102)
+  const c2 = completeBuddySession(s2.db, {
+    sessionId: s2.data!.sessionId,
+    outcome: 'NO_TRANSACTION',
+    pendingValue: 1800000,
+    pendingReason: 'Diskusi dengan pasangan',
+    actor: 'SMT-102',
+    now: wibDate('2026-12-30', '10:30:00'),
+  });
+  assert.equal(c2.ok, true);
+  assert.deepEqual(getWaitingQueue(c2.db).map((q) => q.employeeId), ['SMT-103', 'SMT-101', 'SMT-102']);
+});
+

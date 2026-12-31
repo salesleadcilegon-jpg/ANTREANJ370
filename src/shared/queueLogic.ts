@@ -729,6 +729,12 @@ export function completeBuddySession(
   );
 
   if (isSameDayAndOpen) {
+    const maxQueueNum = db.dailyQueue
+      .filter((q) => q.date === db.settings.operationalDate)
+      .reduce((max, q) => Math.max(max, q.queueNumber), 0);
+    if (db.nextQueueSequence <= maxQueueNum) {
+      db.nextQueueSequence = maxQueueNum + 1;
+    }
     const newSeq = db.nextQueueSequence++;
     if (existingQueueRow) {
       existingQueueRow.queueNumber = newSeq;
@@ -956,6 +962,12 @@ export function registerSmtToQueue(
     return { ok: false, db, code: 'DUPLICATE_QUEUE', error: `${smt.smtName} sudah terdaftar di antrian hari ini.` };
   }
 
+  const maxQueueNum = db.dailyQueue
+    .filter((q) => q.date === db.settings.operationalDate)
+    .reduce((max, q) => Math.max(max, q.queueNumber), 0);
+  if (db.nextQueueSequence <= maxQueueNum) {
+    db.nextQueueSequence = maxQueueNum + 1;
+  }
   const seq = db.nextQueueSequence++;
   const entry: DailyQueueEntry = {
     queueId: `Q-${db.settings.operationalDate}-${String(seq).padStart(3, '0')}`,
