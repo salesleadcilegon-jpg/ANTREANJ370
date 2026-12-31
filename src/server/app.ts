@@ -343,7 +343,7 @@ export function createApiHandler(): ApiRequestHandler {
           return;
         }
 
-        const env = await readEnvelope();
+        const env = await readEnvelope({ refreshRemoteIfStale: true });
 
         if (role === 'ADMIN') {
           const hasEnv = Boolean(process.env.ADMIN_PASSCODE?.trim());
@@ -1780,10 +1780,14 @@ export function createApiHandler(): ApiRequestHandler {
 
       sendJson(res, 404, { ok: false, error: `Endpoint tidak ditemukan: ${pathname}` });
     } catch (err) {
+      const statusCode =
+        err && typeof err === 'object' && 'statusCode' in err && typeof (err as { statusCode?: unknown }).statusCode === 'number'
+          ? (err as { statusCode: number }).statusCode
+          : 500;
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan internal server.';
       console.error('[BUDDY QUEUE API Error]', err);
       if (!res.headersSent) {
-        sendJson(res, 500, { ok: false, error: message });
+        sendJson(res, statusCode, { ok: false, error: message });
       } else if (!res.writableEnded) {
         res.end();
       }

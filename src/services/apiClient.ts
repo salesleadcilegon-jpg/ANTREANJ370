@@ -5,14 +5,103 @@ import type {
   StandbySlotConfig,
 } from '../types/buddyQueue';
 
+import { getWibParts, isPastClosingWib } from '../utils/wibTime';
+
+const SMT_SESSION_STORAGE_KEY = 'buddy_queue_smt_session_v1';
+const DAILY_SNAPSHOT_CACHE_KEY = 'buddy_queue_daily_snapshot_v1';
+
+interface StoredSmtSession {
+  token: string;
+  user: AuthSessionUser;
+  operationalDate: string;
+}
+
 let authTokenMemory: string | null = null;
 
 export function setAuthToken(token: string | null): void {
   authTokenMemory = token;
+  if (!token) {
+    clearStoredSmtSession();
+  }
 }
 
 export function getAuthToken(): string | null {
   return authTokenMemory;
+}
+
+export function saveStoredSmtSession(
+  token: string,
+  user: AuthSessionUser,
+  operationalDate?: string,
+): void {
+  if (typeof window === 'undefined' || user.role !== 'SMT' || !token) return;
+  try {
+    const wibDate = operationalDate || getWibParts(new Date()).date;
+    const payload: StoredSmtSession = { token, user, operationalDate: wibDate };
+    window.localStorage.setItem(SMT_SESSION_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage errors on restricted mobile browsers
+  }
+}
+
+export function loadStoredSmtSession(closingTimeWib = '22:10'): StoredSmtSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SMT_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSmtSession;
+    const now = new Date();
+    const wib = getWibParts(now);
+    if (
+      !parsed ||
+      !parsed.token ||
+      !parsed.user ||
+      parsed.user.role !== 'SMT' ||
+      parsed.operationalDate !== wib.date ||
+      isPastClosingWib(now, closingTimeWib)
+    ) {
+      window.localStorage.removeItem(SMT_SESSION_STORAGE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearStoredSmtSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(SMT_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function saveDailySnapshotCache(snapshot: PublicQueueSnapshot): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DAILY_SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadDailySnapshotCache(): PublicQueueSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DAILY_SNAPSHOT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PublicQueueSnapshot;
+    const wibDate = getWibParts(new Date()).date;
+    if (!parsed || !parsed.settings || parsed.settings.operationalDate !== wibDate) {
+      window.localStorage.removeItem(DAILY_SNAPSHOT_CACHE_KEY);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export function createOpId(prefix: string): string {

@@ -200,7 +200,7 @@ function doGet(e) {
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
-    lock.waitLock(15000);
+    lock.waitLock(25000);
   } catch (err) {
     return jsonResponse_({
       ok: false,
@@ -339,7 +339,9 @@ function doPost(e) {
     }
 
     if (payload.action === 'SYNC_SNAPSHOT') {
-      syncSnapshotToSheets_(ss, payload.db);
+      syncSnapshotToSheets_(ss, payload.db, {
+        allowQueueDelete: payload.allowQueueDelete === true,
+      });
       return jsonResponse_({ ok: true, syncedAt: getWibNow_().isoWib });
     }
 
@@ -355,19 +357,100 @@ function doPost(e) {
   }
 }
 
-function syncSnapshotToSheets_(ss, db) {
-  if (!db) return;
+function normalizeDateStr_(raw) {
+  if (raw instanceof Date) {
+    return Utilities.formatDate(raw, TIMEZONE, 'yyyy-MM-dd');
+  }
+  var s = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) {
+    if (/\+07:?00$/i.test(s)) return s.slice(0, 10);
+    var parsedIso = new Date(s);
+    if (!isNaN(parsedIso.getTime())) {
+      return Utilities.formatDate(parsedIso, TIMEZONE, 'yyyy-MM-dd');
+    }
+    return s.slice(0, 10);
+  }
+  var ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (ymd) {
+    return ymd[1] + '-' + ('0' + ymd[2]).slice(-2) + '-' + ('0' + ymd[3]).slice(-2);
+  }
+  var dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})\b/);
+  if (dmy) {
+    var a = Number(dmy[1]);
+    var b = Number(dmy[2]);
+    var day = a > 12 && b <= 12 ? a : (b > 12 && a <= 12 ? b : a);
+    var month = a > 12 && b <= 12 ? b : (b > 12 && a <= 12 ? a : b);
+    return dmy[3] + '-' + ('0' + month).slice(-2) + '-' + ('0' + day).slice(-2);
+  }
+  return s;
+}
 
+function parseTsWibMs_(raw) {
+  var s = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (!s) return 0;
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    var p = Date.parse(s);
+    return isNaN(p) ? 0 : p;
+  }
+  var m = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/);
+  if (m) {
+    var pw = Date.parse(m[1] + 'T' + m[2] + '+07:00');
+    return isNaN(pw) ? 0 : pw;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    var pd = Date.parse(s + 'T00:00:00+07:00');
+    return isNaN(pd) ? 0 : pd;
+  }
+  var fb = Date.parse(s);
+  return isNaN(fb) ? 0 : fb;
+}
+
+function readExistingDataRows_(sheet, width, dateColIdx) {
+  if (!sheet || sheet.getLastRow() <= 1) return [];
+  var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(width, sheet.getLastColumn())).getValues();
+  return vals.map(function (row) {
+    return row.slice(0, width).map(function (cell, colIdx) {
+      if (cell instanceof Date) {
+        var fmt = colIdx === dateColIdx ? 'yyyy-MM-dd' : "yyyy-MM-dd'T'HH:mm:ss+07:00";
+        return Utilities.formatDate(cell, TIMEZONE, fmt);
+      }
+      return String(cell === null || cell === undefined ? '' : cell).trim();
+    });
+  });
+}
+
+function syncSnapshotToSheets_(ss, db, options) {
+  if (!db) return;
+  var allowQueueDelete = options && options.allowQueueDelete === true;
+  var opDate = normalizeDateStr_(db.settings && db.settings.operationalDate) || getWibNow_().date;
+
+  // 1. SYSTEM_SETTINGS (preserve populated values when incoming is blank)
+  var settingsSheet = ss.getSheetByName('SYSTEM_SETTINGS');
+  var existingSettings = {};
+  if (settingsSheet && settingsSheet.getLastRow() > 1) {
+    var esVals = settingsSheet.getRange(2, 1, settingsSheet.getLastRow() - 1, 2).getDisplayValues();
+    esVals.forEach(function (r) {
+      var k = String(r[0] || '').trim();
+      var v = String(r[1] || '').trim();
+      if (k) existingSettings[k] = v;
+    });
+  }
+  var keepSetting = function (key, incoming) {
+    var s = String(incoming === null || incoming === undefined ? '' : incoming).trim();
+    return s !== '' ? s : (existingSettings[key] || '');
+  };
   overwriteSheetRows_(
-    ss.getSheetByName('SYSTEM_SETTINGS'),
+    settingsSheet,
     SHEETS_SCHEMA.SYSTEM_SETTINGS,
     [
-      ['store_name', db.settings.storeName],
-      ['closing_time_wib', db.settings.closingTimeWib],
-      ['next_dispatch_index', String(db.settings.nextDispatchIndex)],
-      ['system_status', db.settings.systemStatus],
-      ['report_status', db.settings.reportStatus],
-      ['operational_date', db.settings.operationalDate],
+      ['store_name', keepSetting('store_name', db.settings.storeName || 'Informa Cilegon Center Mall')],
+      ['closing_time_wib', keepSetting('closing_time_wib', db.settings.closingTimeWib || '22:10')],
+      ['next_dispatch_index', String(db.settings.nextDispatchIndex !== undefined ? db.settings.nextDispatchIndex : 0)],
+      ['system_status', keepSetting('system_status', db.settings.systemStatus || 'OPEN')],
+      ['report_status', keepSetting('report_status', db.settings.reportStatus || 'IN_PROGRESS')],
+      ['operational_date', opDate],
       ['last_closing_timestamp', db.settings.lastClosingTimestamp || ''],
       ['store_latitude', String(db.settings.storeLatitude !== undefined ? db.settings.storeLatitude : -6.0246)],
       ['store_longitude', String(db.settings.storeLongitude !== undefined ? db.settings.storeLongitude : 106.0699)],
@@ -375,87 +458,205 @@ function syncSnapshotToSheets_(ss, db) {
     ]
   );
 
-  overwriteSheetRows_(
-    ss.getSheetByName('SMT_MASTER'),
-    SHEETS_SCHEMA.SMT_MASTER,
-    (db.smtMaster || []).map(function (s) {
-      return [s.employeeId, s.smtName, s.photoUrl || '', s.activeStatus, s.role, s.specialty || '', s.whatsappNumber || ''];
-    })
-  );
+  // 2. SMT_MASTER (preserve existing Col G WhatsApp number if incoming is blank)
+  var smtSheet = ss.getSheetByName('SMT_MASTER');
+  var existingWa = {};
+  if (smtSheet && smtSheet.getLastRow() > 1) {
+    var eSmtVals = smtSheet.getRange(2, 1, smtSheet.getLastRow() - 1, Math.max(7, smtSheet.getLastColumn())).getDisplayValues();
+    eSmtVals.forEach(function (r) {
+      var eid = String(r[0] || '').trim().toUpperCase();
+      var wa = String(r[6] || '').trim();
+      if (eid && wa) existingWa[eid] = wa;
+    });
+  }
+  if (Array.isArray(db.smtMaster) && db.smtMaster.length > 0) {
+    overwriteSheetRows_(
+      smtSheet,
+      SHEETS_SCHEMA.SMT_MASTER,
+      db.smtMaster.map(function (s) {
+        var eid = String(s.employeeId || '').trim().toUpperCase();
+        var wa = String(s.whatsappNumber || '').trim() || existingWa[eid] || '';
+        return [s.employeeId, s.smtName, s.photoUrl || '', s.activeStatus, s.role, s.specialty || '', wa];
+      })
+    );
+  }
 
-  overwriteSheetRows_(
-    ss.getSheetByName('DAILY_QUEUE'),
-    SHEETS_SCHEMA.DAILY_QUEUE,
-    (db.dailyQueue || []).map(function (q) {
-      return [q.date, q.queueId, q.employeeId, q.smtName, q.queueNumber, q.queueStatus, q.createdAt, q.updatedAt];
-    })
-  );
+  // 3. DAILY_QUEUE (lock-safe union merge by date + employeeId; NEVER wipe another SMT's row!)
+  var queueSheet = ss.getSheetByName('DAILY_QUEUE');
+  var queueMap = {};
+  var statusRank = function (st) {
+    return st === 'BUDDY' ? 5 : (st === 'PAUSED' ? 4 : (st === 'WAITING' ? 3 : (st === 'FROZEN' ? 2 : 1)));
+  };
+  var upsertQueueRow = function (row) {
+    var d = normalizeDateStr_(row[0]);
+    var eid = String(row[2] || '').trim().toUpperCase();
+    if (!d || !eid) return;
+    var qNum = Math.round(Number(String(row[4] || '').replace(/[^\d]/g, ''))) || 1;
+    var qStatus = String(row[5] || 'WAITING').trim().toUpperCase();
+    var normalized = [
+      d,
+      String(row[1] || ('Q-' + d + '-' + ('000' + qNum).slice(-3))).trim(),
+      eid,
+      String(row[3] || eid).trim(),
+      qNum,
+      qStatus,
+      String(row[6] || getWibNow_().isoWib).trim(),
+      String(row[7] || getWibNow_().isoWib).trim(),
+    ];
+    var key = d + '::' + eid;
+    var prev = queueMap[key];
+    if (!prev) {
+      queueMap[key] = normalized;
+      return;
+    }
+    var tNew = parseTsWibMs_(normalized[7]) || parseTsWibMs_(normalized[6]);
+    var tOld = parseTsWibMs_(prev[7]) || parseTsWibMs_(prev[6]);
+    if (tNew > tOld) {
+      queueMap[key] = normalized;
+    } else if (tNew === tOld) {
+      var rDiff = statusRank(normalized[5]) - statusRank(prev[5]);
+      if (rDiff > 0 || (rDiff === 0 && normalized[4] > prev[4])) {
+        queueMap[key] = normalized;
+      }
+    }
+  };
+  if (!allowQueueDelete) {
+    readExistingDataRows_(queueSheet, SHEETS_SCHEMA.DAILY_QUEUE.length, 0).forEach(upsertQueueRow);
+  }
+  (db.dailyQueue || []).forEach(function (q) {
+    upsertQueueRow([q.date, q.queueId, q.employeeId, q.smtName, q.queueNumber, q.queueStatus, q.createdAt, q.updatedAt]);
+  });
+  var mergedQueueRows = Object.keys(queueMap).map(function (k) { return queueMap[k]; });
+  mergedQueueRows.sort(function (a, b) {
+    if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
+    if (a[4] !== b[4]) return a[4] - b[4];
+    return parseTsWibMs_(a[6]) - parseTsWibMs_(b[6]);
+  });
+  overwriteSheetRows_(queueSheet, SHEETS_SCHEMA.DAILY_QUEUE, mergedQueueRows);
 
-  overwriteSheetRows_(
-    ss.getSheetByName('BUDDY_SESSIONS'),
-    SHEETS_SCHEMA.BUDDY_SESSIONS,
-    (db.buddySessions || []).map(function (b) {
-      return [
-        b.sessionId,
-        b.date,
-        b.employeeId,
-        b.smtName,
-        b.entrance,
-        b.standbySlot,
-        b.startTime,
-        b.endTime || '',
-        b.durationSeconds,
-        b.sessionStatus,
-        b.transactionStatus,
-        b.fproCount || 0,
-        b.comserValue || 0,
-        b.pendingValue || 0,
-        b.pendingReason || '',
-      ];
-    })
-  );
+  // 4. BUDDY_SESSIONS (lock-safe union merge by sessionId)
+  var sessionSheet = ss.getSheetByName('BUDDY_SESSIONS');
+  var sessionMap = {};
+  var sessRank = function (st) {
+    return st === 'COMPLETED' ? 4 : (st === 'CANCELLED' ? 3 : (st === 'UNFINISHED' ? 2 : 1));
+  };
+  var upsertSessionRow = function (row) {
+    var sid = String(row[0] || '').trim();
+    var d = normalizeDateStr_(row[1]);
+    if (!sid || !d) return;
+    var norm = row.slice(0, SHEETS_SCHEMA.BUDDY_SESSIONS.length);
+    norm[0] = sid;
+    norm[1] = d;
+    var prev = sessionMap[sid];
+    if (!prev) {
+      sessionMap[sid] = norm;
+      return;
+    }
+    var rNew = sessRank(String(norm[9] || '').toUpperCase());
+    var rOld = sessRank(String(prev[9] || '').toUpperCase());
+    if (rNew > rOld || (rNew === rOld && parseTsWibMs_(norm[7] || norm[6]) >= parseTsWibMs_(prev[7] || prev[6]))) {
+      sessionMap[sid] = norm;
+    }
+  };
+  readExistingDataRows_(sessionSheet, SHEETS_SCHEMA.BUDDY_SESSIONS.length, 1).forEach(upsertSessionRow);
+  (db.buddySessions || []).forEach(function (b) {
+    upsertSessionRow([
+      b.sessionId,
+      b.date,
+      b.employeeId,
+      b.smtName,
+      b.entrance,
+      b.standbySlot,
+      b.startTime,
+      b.endTime || '',
+      b.durationSeconds,
+      b.sessionStatus,
+      b.transactionStatus,
+      b.fproCount || 0,
+      b.comserValue || 0,
+      b.pendingValue || 0,
+      b.pendingReason || '',
+    ]);
+  });
+  var mergedSessionRows = Object.keys(sessionMap).map(function (k) { return sessionMap[k]; });
+  mergedSessionRows.sort(function (a, b) {
+    return parseTsWibMs_(b[6]) - parseTsWibMs_(a[6]);
+  });
+  overwriteSheetRows_(sessionSheet, SHEETS_SCHEMA.BUDDY_SESSIONS, mergedSessionRows);
 
-  overwriteSheetRows_(
-    ss.getSheetByName('TRANSACTIONS'),
-    SHEETS_SCHEMA.TRANSACTIONS,
-    (db.transactions || []).map(function (t) {
-      return [
-        t.transactionId,
-        t.sessionId,
-        t.date,
-        t.employeeId,
-        t.smtName,
-        t.transactionValue,
-        t.transactionTime,
-        t.entrance,
-        t.fproCount || 0,
-        t.comserValue || 0,
-      ];
-    })
-  );
+  // 5. TRANSACTIONS (lock-safe union merge by transactionId)
+  var txSheet = ss.getSheetByName('TRANSACTIONS');
+  var txMap = {};
+  var upsertTxRow = function (row) {
+    var tid = String(row[0] || '').trim();
+    if (!tid) return;
+    var norm = row.slice(0, SHEETS_SCHEMA.TRANSACTIONS.length);
+    norm[0] = tid;
+    norm[2] = normalizeDateStr_(norm[2]);
+    txMap[tid] = norm;
+  };
+  readExistingDataRows_(txSheet, SHEETS_SCHEMA.TRANSACTIONS.length, 2).forEach(upsertTxRow);
+  (db.transactions || []).forEach(function (t) {
+    upsertTxRow([
+      t.transactionId,
+      t.sessionId,
+      t.date,
+      t.employeeId,
+      t.smtName,
+      t.transactionValue,
+      t.transactionTime,
+      t.entrance,
+      t.fproCount || 0,
+      t.comserValue || 0,
+    ]);
+  });
+  var mergedTxRows = Object.keys(txMap).map(function (k) { return txMap[k]; });
+  mergedTxRows.sort(function (a, b) {
+    return parseTsWibMs_(b[6]) - parseTsWibMs_(a[6]);
+  });
+  overwriteSheetRows_(txSheet, SHEETS_SCHEMA.TRANSACTIONS, mergedTxRows);
 
-  overwriteSheetRows_(
-    ss.getSheetByName('DAILY_REPORT'),
-    SHEETS_SCHEMA.DAILY_REPORT,
-    (db.dailyReports || []).map(function (r) {
-      return [
-        r.date,
-        r.totalSmt,
-        r.totalBuddy,
-        r.successfulTransactions,
-        r.noTransactions,
-        r.unfinishedSessions || 0,
-        r.totalSales,
-        r.averageDurationSeconds,
-        r.closingTime,
-        r.reportStatus || 'FINALIZED',
-        r.totalFpro || 0,
-        r.totalComser || 0,
-        r.totalPendingValue || 0,
-      ];
-    })
-  );
+  // 6. DAILY_REPORT (lock-safe union merge by date; prefer FINALIZED)
+  var reportSheet = ss.getSheetByName('DAILY_REPORT');
+  var reportMap = {};
+  var repRank = function (st) {
+    return st === 'FINALIZED' ? 3 : (st === 'PENDING_RECONCILIATION' ? 2 : 1);
+  };
+  var upsertReportRow = function (row) {
+    var d = normalizeDateStr_(row[0]);
+    if (!d) return;
+    var norm = row.slice(0, SHEETS_SCHEMA.DAILY_REPORT.length);
+    norm[0] = d;
+    var prev = reportMap[d];
+    if (!prev || repRank(String(norm[9] || '').toUpperCase()) >= repRank(String(prev[9] || '').toUpperCase())) {
+      reportMap[d] = norm;
+    }
+  };
+  readExistingDataRows_(reportSheet, SHEETS_SCHEMA.DAILY_REPORT.length, 0).forEach(upsertReportRow);
+  (db.dailyReports || []).forEach(function (r) {
+    upsertReportRow([
+      r.date,
+      r.totalSmt,
+      r.totalBuddy,
+      r.successfulTransactions,
+      r.noTransactions,
+      r.unfinishedSessions || 0,
+      r.totalSales,
+      r.averageDurationSeconds,
+      r.closingTime,
+      r.reportStatus || 'FINALIZED',
+      r.totalFpro || 0,
+      r.totalComser || 0,
+      r.totalPendingValue || 0,
+    ]);
+  });
+  var mergedReportRows = Object.keys(reportMap).map(function (k) { return reportMap[k]; });
+  mergedReportRows.sort(function (a, b) {
+    return a[0] < b[0] ? 1 : (a[0] > b[0] ? -1 : 0);
+  });
+  overwriteSheetRows_(reportSheet, SHEETS_SCHEMA.DAILY_REPORT, mergedReportRows);
 
+  // 7. AUDIT_LOG
   overwriteSheetRows_(
     ss.getSheetByName('AUDIT_LOG'),
     SHEETS_SCHEMA.AUDIT_LOG,

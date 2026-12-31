@@ -1,0 +1,3748 @@
+{
+  "db": {
+    "settings": {
+      "storeName": "Informa Cilegon Center Mall",
+      "closingTimeWib": "22:10",
+      "nextDispatchIndex": 2,
+      "systemStatus": "OPEN",
+      "reportStatus": "IN_PROGRESS",
+      "operationalDate": "2026-12-31",
+      "lastClosingTimestamp": null,
+      "storeLatitude": -6.0246,
+      "storeLongitude": 106.0699,
+      "checkInRadiusMeters": 500,
+      "slots": [
+        {
+          "slotCode": "L1-A",
+          "floor": 1,
+          "entranceName": "Gate Entrance 1, Floor 1",
+          "shortLabel": "Lantai 1 · Pos A",
+          "active": true
+        },
+        {
+          "slotCode": "L1-B",
+          "floor": 1,
+          "entranceName": "Gate Entrance 1, Floor 1",
+          "shortLabel": "Lantai 1 · Pos B",
+          "active": true
+        },
+        {
+          "slotCode": "L2-A",
+          "floor": 2,
+          "entranceName": "Gate Entrance 2, Floor 2",
+          "shortLabel": "Lantai 2 · Pos A",
+          "active": true
+        }
+      ]
+    },
+    "smtMaster": [
+      {
+        "employeeId": "102466",
+        "smtName": "BESA MARSICHEMIJA AGEOLA",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1xmwEMmrnGgDMCc3GPEOuMMbyLoCSHxOM",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "132524",
+        "smtName": "DERRY ADHITYA RAHMAN",
+        "photoUrl": "https://lh3.googleusercontent.com/d/17L5IXeCB7FYo2x7naMWWpM-vtRh8aoc1",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "132639",
+        "smtName": "PADRI ASLAM FAHRAM",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1rgK3Ie70gwbJfrooyEF5RQkwZRP9wOYM",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "132594",
+        "smtName": "WAWIS NAWAWIS",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1bgSA9T1F4RjhT17BiBvkPDADj9MCCT1U",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "132680",
+        "smtName": "ROHADI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1VWHqJA6tDkPiXlQ_UmMiCjj8i8dTLIOm",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "199450",
+        "smtName": "AMELIA ADIYA PRAMESTI",
+        "photoUrl": "",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "132941",
+        "smtName": "MUHAMAD RAMADHAN",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1JCFZEFn3uQ91_IUqW9_WKLixOXv_pgtX",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "134280",
+        "smtName": "ANNISA RESTUTI AMALIA",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1H0EieLXuWjKqnGJCLWPXQ7han93Ylg0r",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "199595",
+        "smtName": "INTAN RAMADHANI PERMATASARI",
+        "photoUrl": "",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "149219",
+        "smtName": "JUWITA VITA SARI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1ENzLbk3E8Fpuki0ESPAaaTfERNJpswG_",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "172620",
+        "smtName": "MONIKA PRASILIA",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1kwNJw6D0A-CTyjBe_GpOyx9ZzNokmnss",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "173146",
+        "smtName": "AHMAD GOFUR MUTAQIN",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1xnnwmQclEUQKe5yRo66lRlZ8SOnZZ75y",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "195099",
+        "smtName": "ZAHWATUZZUKHRUFIAH",
+        "photoUrl": "https://lh3.googleusercontent.com/d/18meIDOKWXwoIYODdFSCT15LENI4l2bFu",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "176508",
+        "smtName": "POPY DWI ASTUTI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1q1hj22anyXy2qLDOfhPI6DMLMjGAqu2t",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "176509",
+        "smtName": "GINARTI SURWIJAYANTI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1q-2e9ZSplVdUHgpKUSpIOlS5WWi2xKSr",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "179846",
+        "smtName": "WAWAN ADWANDI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1RdI4JmlTApran4cU9QZG-NmktnE-4qJp",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "180298",
+        "smtName": "NURIYAH",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1kobZmenSEN1Ye-U9yftt0z9Pj_rZ38wr",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "180513",
+        "smtName": "ATEN MUSTABSIR",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1EGCAYu2HuBrBQemOQynFAAkXfp1Wh1Wf",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "181869",
+        "smtName": "ANIL HOTIMAH",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1P2cb-i9OSmuxZNFDVfEfi15JLgnxZKls",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "185203",
+        "smtName": "AGUNG BAHRONI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1Vwcthiz18su0mqEDokGowEeP1zKqqDLR",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "185702",
+        "smtName": "YULINA JULIANTI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1GnIk82yyReP_U_6MU41tGLQDX2p9wrzU",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "187429",
+        "smtName": "LISA LIA MARINI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1-urGB0ye8gHpMhXlQiZ9gK5JQCrZZxbk",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "188530",
+        "smtName": "ANGGUN MAHARANI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1taw1K6uBqPRTblSsS-h4hA1y2WTq18Pd",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "191275",
+        "smtName": "MUSOFA",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1xjZO2-4WkBRRYRA_WS82nfGylbV4eSUS",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "191862",
+        "smtName": "AMANDA",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1FQrWUB494-kWxVdWzdjd2OwksKo2EtE9",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "193295",
+        "smtName": "AYU DWI LESTARI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/185TAnv177FFQbmAsJUxt-TLg7dwuxVHY",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "193288",
+        "smtName": "ELI FITRIANI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1fClJT8lycKMiwkq27Tjmvp-3RxQr1QgV",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "193931",
+        "smtName": "DIKI SAEFULLAH",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1N88qOWzW_-PSG2b-Q4BXOUV2W3aprQam",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "194967",
+        "smtName": "MUHAMAD REZA FAUZI",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1RKOhVP9B4rRfURuHaXp4nv1u1xE5InSZ",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "195197",
+        "smtName": "NANDA DWIKY PAMUNGKAS",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1tFoPve6oAuHiAQqhGeIQahwzv17CUMqY",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "195098",
+        "smtName": "ALFITO FARRAS SHALIH",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1a0ICyfMKqYjIrmi-FT1WcSxA3ujhcefK",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "197986",
+        "smtName": "SAIDAH ASBET MUNAJATI",
+        "photoUrl": "",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      },
+      {
+        "employeeId": "198150",
+        "smtName": "ANDRI YUDISTIRA",
+        "photoUrl": "https://lh3.googleusercontent.com/d/1drPglmv-unYk6LM78BWtycGDdOWRykv5",
+        "activeStatus": "ACTIVE",
+        "role": "SMT",
+        "specialty": "Sales Marketing Team",
+        "whatsappNumber": ""
+      }
+    ],
+    "reminderAccount": {
+      "storeName": "INFORMA CILEGON",
+      "whatsappNumber": "62817110174"
+    },
+    "reminderLogs": [],
+    "smtSalesMtd": [
+      {
+        "employeeId": "TOTAL KESELURUHAN",
+        "smtName": "TOTAL KESELURUHAN",
+        "targetMtd": 15515152,
+        "actualMtd": 8543367261,
+        "gap": 8527852109,
+        "achievementPercent": 55064.67,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": []
+      },
+      {
+        "employeeId": "132680",
+        "smtName": "ROHADI",
+        "targetMtd": 263019355,
+        "actualMtd": 443141174,
+        "gap": 180121819,
+        "achievementPercent": 168.48,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 109121622
+          },
+          {
+            "dept": "BF",
+            "sales": 56966126
+          },
+          {
+            "dept": "BD",
+            "sales": 48689326
+          },
+          {
+            "dept": "BR",
+            "sales": 41598288
+          },
+          {
+            "dept": "BB",
+            "sales": 36317856
+          },
+          {
+            "dept": "BI",
+            "sales": 22876486
+          },
+          {
+            "dept": "BJ",
+            "sales": 22633514
+          },
+          {
+            "dept": "BP",
+            "sales": 19092883
+          },
+          {
+            "dept": "BG",
+            "sales": 12892856
+          },
+          {
+            "dept": "BE",
+            "sales": 12609910
+          },
+          {
+            "dept": "BN",
+            "sales": 12261081
+          },
+          {
+            "dept": "BQ",
+            "sales": 11264252
+          },
+          {
+            "dept": "BM",
+            "sales": 10723820
+          },
+          {
+            "dept": "BK",
+            "sales": 10048225
+          },
+          {
+            "dept": "AJ",
+            "sales": 7279883
+          },
+          {
+            "dept": "BL",
+            "sales": 5621712
+          },
+          {
+            "dept": "DB",
+            "sales": 2730631
+          },
+          {
+            "dept": "X",
+            "sales": 905293
+          },
+          {
+            "dept": "FA",
+            "sales": 367658
+          },
+          {
+            "dept": "BO",
+            "sales": 45045
+          }
+        ]
+      },
+      {
+        "employeeId": "149219",
+        "smtName": "JUWITA VITA SARI",
+        "targetMtd": 242580645,
+        "actualMtd": 439806831,
+        "gap": 197226186,
+        "achievementPercent": 181.3,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BF",
+            "sales": 91784685
+          },
+          {
+            "dept": "BG",
+            "sales": 66975329
+          },
+          {
+            "dept": "BD",
+            "sales": 36955047
+          },
+          {
+            "dept": "BC",
+            "sales": 34950450
+          },
+          {
+            "dept": "BR",
+            "sales": 29917117
+          },
+          {
+            "dept": "BJ",
+            "sales": 29126306
+          },
+          {
+            "dept": "BP",
+            "sales": 29073910
+          },
+          {
+            "dept": "BA",
+            "sales": 23239640
+          },
+          {
+            "dept": "BB",
+            "sales": 22975289
+          },
+          {
+            "dept": "BI",
+            "sales": 17347692
+          },
+          {
+            "dept": "BL",
+            "sales": 17326952
+          },
+          {
+            "dept": "AJ",
+            "sales": 8599099
+          },
+          {
+            "dept": "DB",
+            "sales": 7736126
+          },
+          {
+            "dept": "BM",
+            "sales": 5936036
+          },
+          {
+            "dept": "BK",
+            "sales": 5244144
+          },
+          {
+            "dept": "BE",
+            "sales": 3781982
+          },
+          {
+            "dept": "BQ",
+            "sales": 3539009
+          },
+          {
+            "dept": "BN",
+            "sales": 2893604
+          },
+          {
+            "dept": "X",
+            "sales": 2355412
+          },
+          {
+            "dept": "FA",
+            "sales": 1031892
+          },
+          {
+            "dept": "BO",
+            "sales": 653153
+          },
+          {
+            "dept": "BH",
+            "sales": 404955
+          },
+          {
+            "dept": "DD",
+            "sales": 314414
+          }
+        ]
+      },
+      {
+        "employeeId": "102466",
+        "smtName": "BESA MARSICHEMIJA AGEOLA",
+        "targetMtd": 263019355,
+        "actualMtd": 435635477,
+        "gap": 172616122,
+        "achievementPercent": 165.63,
+        "category": "STAR",
+        "updatedDate": "31-Des-2026",
+        "deptBreakdown": [
+          {
+            "dept": "BQ",
+            "sales": 303383214
+          },
+          {
+            "dept": "BA",
+            "sales": 23393712
+          },
+          {
+            "dept": "BJ",
+            "sales": 19532614
+          },
+          {
+            "dept": "AJ",
+            "sales": 18389640
+          },
+          {
+            "dept": "BF",
+            "sales": 13868919
+          },
+          {
+            "dept": "BN",
+            "sales": 10140180
+          },
+          {
+            "dept": "BM",
+            "sales": 6654477
+          },
+          {
+            "dept": "BR",
+            "sales": 5954955
+          },
+          {
+            "dept": "BB",
+            "sales": 5808919
+          },
+          {
+            "dept": "BD",
+            "sales": 5236937
+          },
+          {
+            "dept": "BG",
+            "sales": 5010631
+          },
+          {
+            "dept": "BL",
+            "sales": 4571622
+          },
+          {
+            "dept": "DB",
+            "sales": 3802703
+          },
+          {
+            "dept": "BO",
+            "sales": 3428847
+          },
+          {
+            "dept": "BK",
+            "sales": 3142775
+          },
+          {
+            "dept": "BP",
+            "sales": 1620721
+          },
+          {
+            "dept": "X",
+            "sales": 990991
+          },
+          {
+            "dept": "DA",
+            "sales": 952719
+          },
+          {
+            "dept": "DD",
+            "sales": 637838
+          },
+          {
+            "dept": "BI",
+            "sales": 104054
+          }
+        ]
+      },
+      {
+        "employeeId": "181869",
+        "smtName": "ANIL HOTIMAH",
+        "targetMtd": 242580645,
+        "actualMtd": 405172544,
+        "gap": 162591899,
+        "achievementPercent": 167.03,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BF",
+            "sales": 109009910
+          },
+          {
+            "dept": "BA",
+            "sales": 77609779
+          },
+          {
+            "dept": "BG",
+            "sales": 43541135
+          },
+          {
+            "dept": "BD",
+            "sales": 25882885
+          },
+          {
+            "dept": "BI",
+            "sales": 18973874
+          },
+          {
+            "dept": "BC",
+            "sales": 18918018
+          },
+          {
+            "dept": "BL",
+            "sales": 18240991
+          },
+          {
+            "dept": "BB",
+            "sales": 17753225
+          },
+          {
+            "dept": "BJ",
+            "sales": 15572613
+          },
+          {
+            "dept": "BQ",
+            "sales": 11282883
+          },
+          {
+            "dept": "BR",
+            "sales": 10157658
+          },
+          {
+            "dept": "BN",
+            "sales": 8389132
+          },
+          {
+            "dept": "AJ",
+            "sales": 7567613
+          },
+          {
+            "dept": "BM",
+            "sales": 7403802
+          },
+          {
+            "dept": "BK",
+            "sales": 6491532
+          },
+          {
+            "dept": "BP",
+            "sales": 4459477
+          },
+          {
+            "dept": "BO",
+            "sales": 2724324
+          },
+          {
+            "dept": "X",
+            "sales": 1802654
+          },
+          {
+            "dept": "DB",
+            "sales": 1041441
+          },
+          {
+            "dept": "DA",
+            "sales": 152252
+          },
+          {
+            "dept": "DC",
+            "sales": 0
+          }
+        ]
+      },
+      {
+        "employeeId": "187429",
+        "smtName": "LISA LIA MARINI",
+        "targetMtd": 227096774,
+        "actualMtd": 328481108,
+        "gap": 101384334,
+        "achievementPercent": 144.64,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BR",
+            "sales": 51922595
+          },
+          {
+            "dept": "BJ",
+            "sales": 39362018
+          },
+          {
+            "dept": "BF",
+            "sales": 37962613
+          },
+          {
+            "dept": "BA",
+            "sales": 37395243
+          },
+          {
+            "dept": "BG",
+            "sales": 30556577
+          },
+          {
+            "dept": "BE",
+            "sales": 26230450
+          },
+          {
+            "dept": "BQ",
+            "sales": 24788559
+          },
+          {
+            "dept": "BN",
+            "sales": 18490459
+          },
+          {
+            "dept": "BL",
+            "sales": 13210144
+          },
+          {
+            "dept": "BI",
+            "sales": 8380360
+          },
+          {
+            "dept": "BB",
+            "sales": 8154523
+          },
+          {
+            "dept": "BM",
+            "sales": 7349910
+          },
+          {
+            "dept": "BK",
+            "sales": 6361802
+          },
+          {
+            "dept": "BD",
+            "sales": 5159099
+          },
+          {
+            "dept": "AJ",
+            "sales": 5149369
+          },
+          {
+            "dept": "DB",
+            "sales": 2493694
+          },
+          {
+            "dept": "DC",
+            "sales": 1761171
+          },
+          {
+            "dept": "BO",
+            "sales": 1256667
+          },
+          {
+            "dept": "BP",
+            "sales": 990090
+          },
+          {
+            "dept": "FA",
+            "sales": 950450
+          },
+          {
+            "dept": "DD",
+            "sales": 555315
+          },
+          {
+            "dept": "X",
+            "sales": 395250
+          }
+        ]
+      },
+      {
+        "employeeId": "134280",
+        "smtName": "ANNISA RESTUTI AMALIA",
+        "targetMtd": 227096774,
+        "actualMtd": 323495833,
+        "gap": 96399059,
+        "achievementPercent": 142.45,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BP",
+            "sales": 59589514
+          },
+          {
+            "dept": "BQ",
+            "sales": 41052450
+          },
+          {
+            "dept": "BG",
+            "sales": 33628847
+          },
+          {
+            "dept": "BC",
+            "sales": 29727387
+          },
+          {
+            "dept": "BA",
+            "sales": 25196865
+          },
+          {
+            "dept": "BJ",
+            "sales": 20285838
+          },
+          {
+            "dept": "BD",
+            "sales": 17027099
+          },
+          {
+            "dept": "BL",
+            "sales": 13407117
+          },
+          {
+            "dept": "BR",
+            "sales": 13079387
+          },
+          {
+            "dept": "BE",
+            "sales": 11514432
+          },
+          {
+            "dept": "BN",
+            "sales": 10366591
+          },
+          {
+            "dept": "BF",
+            "sales": 9889640
+          },
+          {
+            "dept": "BM",
+            "sales": 7556054
+          },
+          {
+            "dept": "DB",
+            "sales": 6751351
+          },
+          {
+            "dept": "BK",
+            "sales": 6717568
+          },
+          {
+            "dept": "BB",
+            "sales": 6022991
+          },
+          {
+            "dept": "DA",
+            "sales": 4410811
+          },
+          {
+            "dept": "BI",
+            "sales": 2949550
+          },
+          {
+            "dept": "AJ",
+            "sales": 2749369
+          },
+          {
+            "dept": "BH",
+            "sales": 1079279
+          },
+          {
+            "dept": "X",
+            "sales": 980000
+          },
+          {
+            "dept": "FA",
+            "sales": 269369
+          },
+          {
+            "dept": "BO",
+            "sales": 224324
+          }
+        ]
+      },
+      {
+        "employeeId": "191862",
+        "smtName": "AMANDA",
+        "targetMtd": 263019355,
+        "actualMtd": 322286642,
+        "gap": 59267287,
+        "achievementPercent": 122.53,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BQ",
+            "sales": 144966441
+          },
+          {
+            "dept": "BR",
+            "sales": 35261369
+          },
+          {
+            "dept": "BF",
+            "sales": 28910360
+          },
+          {
+            "dept": "BG",
+            "sales": 20220270
+          },
+          {
+            "dept": "BN",
+            "sales": 19224429
+          },
+          {
+            "dept": "BJ",
+            "sales": 15264775
+          },
+          {
+            "dept": "BD",
+            "sales": 11511712
+          },
+          {
+            "dept": "BB",
+            "sales": 9419189
+          },
+          {
+            "dept": "BM",
+            "sales": 7116180
+          },
+          {
+            "dept": "BL",
+            "sales": 6444332
+          },
+          {
+            "dept": "BK",
+            "sales": 6169928
+          },
+          {
+            "dept": "BA",
+            "sales": 5314414
+          },
+          {
+            "dept": "AJ",
+            "sales": 4956757
+          },
+          {
+            "dept": "DB",
+            "sales": 2753153
+          },
+          {
+            "dept": "BE",
+            "sales": 2071171
+          },
+          {
+            "dept": "BO",
+            "sales": 854324
+          },
+          {
+            "dept": "DC",
+            "sales": 809910
+          },
+          {
+            "dept": "BI",
+            "sales": 617928
+          },
+          {
+            "dept": "FA",
+            "sales": 400000
+          },
+          {
+            "dept": "X",
+            "sales": 180180
+          }
+        ]
+      },
+      {
+        "employeeId": "193295",
+        "smtName": "AYU DWI LESTARI",
+        "targetMtd": 242580645,
+        "actualMtd": 314047245,
+        "gap": 71466600,
+        "achievementPercent": 129.46,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 90264207
+          },
+          {
+            "dept": "BF",
+            "sales": 40449279
+          },
+          {
+            "dept": "BB",
+            "sales": 30489472
+          },
+          {
+            "dept": "BG",
+            "sales": 28850360
+          },
+          {
+            "dept": "BC",
+            "sales": 27925225
+          },
+          {
+            "dept": "BD",
+            "sales": 12796396
+          },
+          {
+            "dept": "BR",
+            "sales": 12286486
+          },
+          {
+            "dept": "BN",
+            "sales": 9885874
+          },
+          {
+            "dept": "BL",
+            "sales": 9859099
+          },
+          {
+            "dept": "BE",
+            "sales": 9637297
+          },
+          {
+            "dept": "BJ",
+            "sales": 8680360
+          },
+          {
+            "dept": "BO",
+            "sales": 7952964
+          },
+          {
+            "dept": "BM",
+            "sales": 5563694
+          },
+          {
+            "dept": "BK",
+            "sales": 4994955
+          },
+          {
+            "dept": "BQ",
+            "sales": 4902703
+          },
+          {
+            "dept": "AJ",
+            "sales": 4306126
+          },
+          {
+            "dept": "DB",
+            "sales": 2482027
+          },
+          {
+            "dept": "BI",
+            "sales": 1678378
+          },
+          {
+            "dept": "BH",
+            "sales": 593694
+          },
+          {
+            "dept": "BP",
+            "sales": 413514
+          },
+          {
+            "dept": "X",
+            "sales": 324099
+          },
+          {
+            "dept": "FA",
+            "sales": 35135
+          }
+        ]
+      },
+      {
+        "employeeId": "180298",
+        "smtName": "NURIYAH",
+        "targetMtd": 227096774,
+        "actualMtd": 306721557,
+        "gap": 79624783,
+        "achievementPercent": 135.06,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BC",
+            "sales": 63269577
+          },
+          {
+            "dept": "BR",
+            "sales": 39871730
+          },
+          {
+            "dept": "BF",
+            "sales": 38856955
+          },
+          {
+            "dept": "BP",
+            "sales": 36921622
+          },
+          {
+            "dept": "BA",
+            "sales": 23777928
+          },
+          {
+            "dept": "BQ",
+            "sales": 17279279
+          },
+          {
+            "dept": "BD",
+            "sales": 17123559
+          },
+          {
+            "dept": "BJ",
+            "sales": 16112450
+          },
+          {
+            "dept": "BN",
+            "sales": 15049559
+          },
+          {
+            "dept": "BG",
+            "sales": 7747297
+          },
+          {
+            "dept": "BL",
+            "sales": 6426757
+          },
+          {
+            "dept": "AJ",
+            "sales": 6330631
+          },
+          {
+            "dept": "BM",
+            "sales": 6005243
+          },
+          {
+            "dept": "BK",
+            "sales": 3325495
+          },
+          {
+            "dept": "BB",
+            "sales": 3018973
+          },
+          {
+            "dept": "DB",
+            "sales": 2077477
+          },
+          {
+            "dept": "BE",
+            "sales": 1080180
+          },
+          {
+            "dept": "DA",
+            "sales": 850450
+          },
+          {
+            "dept": "BO",
+            "sales": 831441
+          },
+          {
+            "dept": "X",
+            "sales": 676486
+          },
+          {
+            "dept": "DC",
+            "sales": 296486
+          },
+          {
+            "dept": "DD",
+            "sales": 251351
+          },
+          {
+            "dept": "FA",
+            "sales": 182432
+          },
+          {
+            "dept": "BI",
+            "sales": 34685
+          }
+        ]
+      },
+      {
+        "employeeId": "180513",
+        "smtName": "ATEN MUSTABSIR",
+        "targetMtd": 242580645,
+        "actualMtd": 303276972,
+        "gap": 60696327,
+        "achievementPercent": 125.02,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 69588036
+          },
+          {
+            "dept": "BF",
+            "sales": 32112703
+          },
+          {
+            "dept": "BI",
+            "sales": 29704009
+          },
+          {
+            "dept": "BB",
+            "sales": 25054324
+          },
+          {
+            "dept": "BE",
+            "sales": 19659973
+          },
+          {
+            "dept": "BG",
+            "sales": 19140766
+          },
+          {
+            "dept": "BQ",
+            "sales": 18014414
+          },
+          {
+            "dept": "BJ",
+            "sales": 14982018
+          },
+          {
+            "dept": "BC",
+            "sales": 10358559
+          },
+          {
+            "dept": "BP",
+            "sales": 8970270
+          },
+          {
+            "dept": "BD",
+            "sales": 8479279
+          },
+          {
+            "dept": "BN",
+            "sales": 7446486
+          },
+          {
+            "dept": "DB",
+            "sales": 6884685
+          },
+          {
+            "dept": "AJ",
+            "sales": 6190000
+          },
+          {
+            "dept": "BM",
+            "sales": 6032432
+          },
+          {
+            "dept": "BK",
+            "sales": 5543063
+          },
+          {
+            "dept": "BR",
+            "sales": 5182883
+          },
+          {
+            "dept": "BL",
+            "sales": 3546865
+          },
+          {
+            "dept": "BO",
+            "sales": 2638009
+          },
+          {
+            "dept": "DA",
+            "sales": 1800901
+          },
+          {
+            "dept": "BH",
+            "sales": 809910
+          },
+          {
+            "dept": "DC",
+            "sales": 809910
+          },
+          {
+            "dept": "DD",
+            "sales": 193243
+          },
+          {
+            "dept": "X",
+            "sales": 180180
+          },
+          {
+            "dept": "FA",
+            "sales": 134234
+          }
+        ]
+      },
+      {
+        "employeeId": "194967",
+        "smtName": "MUHAMAD REZA FAUZI",
+        "targetMtd": 242580645,
+        "actualMtd": 287416834,
+        "gap": 44836189,
+        "achievementPercent": 118.48,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BR",
+            "sales": 163663784
+          },
+          {
+            "dept": "BF",
+            "sales": 23507207
+          },
+          {
+            "dept": "BA",
+            "sales": 22338739
+          },
+          {
+            "dept": "BJ",
+            "sales": 13952180
+          },
+          {
+            "dept": "BN",
+            "sales": 10511755
+          },
+          {
+            "dept": "BM",
+            "sales": 10496360
+          },
+          {
+            "dept": "BI",
+            "sales": 6797856
+          },
+          {
+            "dept": "AJ",
+            "sales": 6278378
+          },
+          {
+            "dept": "BB",
+            "sales": 5086775
+          },
+          {
+            "dept": "BL",
+            "sales": 4799618
+          },
+          {
+            "dept": "BK",
+            "sales": 4614505
+          },
+          {
+            "dept": "BD",
+            "sales": 3186505
+          },
+          {
+            "dept": "BQ",
+            "sales": 2881081
+          },
+          {
+            "dept": "DB",
+            "sales": 2840541
+          },
+          {
+            "dept": "BG",
+            "sales": 2519820
+          },
+          {
+            "dept": "BP",
+            "sales": 1800000
+          },
+          {
+            "dept": "BH",
+            "sales": 809910
+          },
+          {
+            "dept": "BE",
+            "sales": 719820
+          },
+          {
+            "dept": "BO",
+            "sales": 506595
+          },
+          {
+            "dept": "FA",
+            "sales": 105405
+          },
+          {
+            "dept": "X",
+            "sales": 49550
+          }
+        ]
+      },
+      {
+        "employeeId": "176508",
+        "smtName": "POPY DWI ASTUTI",
+        "targetMtd": 242580645,
+        "actualMtd": 280438623,
+        "gap": 37857978,
+        "achievementPercent": 115.61,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BR",
+            "sales": 35312613
+          },
+          {
+            "dept": "BA",
+            "sales": 32374793
+          },
+          {
+            "dept": "BG",
+            "sales": 28753739
+          },
+          {
+            "dept": "BP",
+            "sales": 28382703
+          },
+          {
+            "dept": "BJ",
+            "sales": 21458288
+          },
+          {
+            "dept": "BC",
+            "sales": 21439640
+          },
+          {
+            "dept": "BL",
+            "sales": 17418739
+          },
+          {
+            "dept": "BF",
+            "sales": 16572973
+          },
+          {
+            "dept": "BK",
+            "sales": 14301081
+          },
+          {
+            "dept": "BN",
+            "sales": 11990811
+          },
+          {
+            "dept": "BQ",
+            "sales": 10761261
+          },
+          {
+            "dept": "BD",
+            "sales": 9559459
+          },
+          {
+            "dept": "BB",
+            "sales": 8842252
+          },
+          {
+            "dept": "DB",
+            "sales": 7397297
+          },
+          {
+            "dept": "BI",
+            "sales": 5158559
+          },
+          {
+            "dept": "AJ",
+            "sales": 3329730
+          },
+          {
+            "dept": "BM",
+            "sales": 3018018
+          },
+          {
+            "dept": "BE",
+            "sales": 2701802
+          },
+          {
+            "dept": "DD",
+            "sales": 809910
+          },
+          {
+            "dept": "DC",
+            "sales": 674775
+          },
+          {
+            "dept": "X",
+            "sales": 504099
+          },
+          {
+            "dept": "BO",
+            "sales": 180180
+          }
+        ]
+      },
+      {
+        "employeeId": "197986",
+        "smtName": "SAIDAH ASBET MUNAJATI",
+        "targetMtd": 263019355,
+        "actualMtd": 271529584,
+        "gap": 8510229,
+        "achievementPercent": 103.24,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 42873432
+          },
+          {
+            "dept": "BF",
+            "sales": 41833995
+          },
+          {
+            "dept": "BG",
+            "sales": 29508586
+          },
+          {
+            "dept": "BC",
+            "sales": 27700991
+          },
+          {
+            "dept": "BD",
+            "sales": 18887423
+          },
+          {
+            "dept": "BR",
+            "sales": 15788865
+          },
+          {
+            "dept": "BJ",
+            "sales": 14711474
+          },
+          {
+            "dept": "BB",
+            "sales": 14209405
+          },
+          {
+            "dept": "BE",
+            "sales": 10808108
+          },
+          {
+            "dept": "BL",
+            "sales": 10182137
+          },
+          {
+            "dept": "BN",
+            "sales": 9200854
+          },
+          {
+            "dept": "BP",
+            "sales": 8018144
+          },
+          {
+            "dept": "BK",
+            "sales": 6525586
+          },
+          {
+            "dept": "BQ",
+            "sales": 5142180
+          },
+          {
+            "dept": "BM",
+            "sales": 3883116
+          },
+          {
+            "dept": "DB",
+            "sales": 2930631
+          },
+          {
+            "dept": "AJ",
+            "sales": 2614054
+          },
+          {
+            "dept": "DA",
+            "sales": 2223919
+          },
+          {
+            "dept": "BO",
+            "sales": 2081099
+          },
+          {
+            "dept": "BI",
+            "sales": 1554054
+          },
+          {
+            "dept": "FA",
+            "sales": 465946
+          },
+          {
+            "dept": "BH",
+            "sales": 296396
+          },
+          {
+            "dept": "FB",
+            "sales": 89189
+          },
+          {
+            "dept": "X",
+            "sales": 0
+          }
+        ]
+      },
+      {
+        "employeeId": "198150",
+        "smtName": "ANDRI YUDISTIRA SEPTIAN",
+        "targetMtd": 263019355,
+        "actualMtd": 266967914,
+        "gap": 3948559,
+        "achievementPercent": 101.5,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 55310811
+          },
+          {
+            "dept": "BF",
+            "sales": 43560715
+          },
+          {
+            "dept": "BC",
+            "sales": 25223423
+          },
+          {
+            "dept": "BQ",
+            "sales": 18467694
+          },
+          {
+            "dept": "BP",
+            "sales": 17786486
+          },
+          {
+            "dept": "BG",
+            "sales": 15448703
+          },
+          {
+            "dept": "BL",
+            "sales": 15294685
+          },
+          {
+            "dept": "BB",
+            "sales": 12670108
+          },
+          {
+            "dept": "BJ",
+            "sales": 11508468
+          },
+          {
+            "dept": "BR",
+            "sales": 11490991
+          },
+          {
+            "dept": "BN",
+            "sales": 6257207
+          },
+          {
+            "dept": "BK",
+            "sales": 6001649
+          },
+          {
+            "dept": "DB",
+            "sales": 5337874
+          },
+          {
+            "dept": "BM",
+            "sales": 4847027
+          },
+          {
+            "dept": "BO",
+            "sales": 4754144
+          },
+          {
+            "dept": "BE",
+            "sales": 3601802
+          },
+          {
+            "dept": "AJ",
+            "sales": 3597297
+          },
+          {
+            "dept": "DA",
+            "sales": 2790991
+          },
+          {
+            "dept": "BD",
+            "sales": 1355856
+          },
+          {
+            "dept": "BI",
+            "sales": 1257658
+          },
+          {
+            "dept": "DD",
+            "sales": 314685
+          },
+          {
+            "dept": "X",
+            "sales": 252853
+          },
+          {
+            "dept": "FA",
+            "sales": 89640
+          }
+        ]
+      },
+      {
+        "employeeId": "173146",
+        "smtName": "AHMAD GOFUR MUTAQIN",
+        "targetMtd": 242580645,
+        "actualMtd": 265956968,
+        "gap": 23376323,
+        "achievementPercent": 109.64,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BC",
+            "sales": 92957117
+          },
+          {
+            "dept": "BF",
+            "sales": 50627027
+          },
+          {
+            "dept": "BD",
+            "sales": 23904505
+          },
+          {
+            "dept": "BQ",
+            "sales": 19285928
+          },
+          {
+            "dept": "BL",
+            "sales": 12842843
+          },
+          {
+            "dept": "BP",
+            "sales": 11309514
+          },
+          {
+            "dept": "BR",
+            "sales": 10703423
+          },
+          {
+            "dept": "DB",
+            "sales": 7698396
+          },
+          {
+            "dept": "BK",
+            "sales": 7509694
+          },
+          {
+            "dept": "BN",
+            "sales": 5945964
+          },
+          {
+            "dept": "BJ",
+            "sales": 5430198
+          },
+          {
+            "dept": "BO",
+            "sales": 5290106
+          },
+          {
+            "dept": "BM",
+            "sales": 3876396
+          },
+          {
+            "dept": "BB",
+            "sales": 3512613
+          },
+          {
+            "dept": "AJ",
+            "sales": 3048378
+          },
+          {
+            "dept": "BG",
+            "sales": 1440541
+          },
+          {
+            "dept": "DA",
+            "sales": 539640
+          },
+          {
+            "dept": "X",
+            "sales": 495495
+          },
+          {
+            "dept": "BI",
+            "sales": 34685
+          }
+        ]
+      },
+      {
+        "employeeId": "172620",
+        "smtName": "MONIKA PRASILIA",
+        "targetMtd": 263019355,
+        "actualMtd": 263082722,
+        "gap": 63367,
+        "achievementPercent": 100.02,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 57652162
+          },
+          {
+            "dept": "BP",
+            "sales": 32239640
+          },
+          {
+            "dept": "BF",
+            "sales": 30881730
+          },
+          {
+            "dept": "BR",
+            "sales": 29954865
+          },
+          {
+            "dept": "BQ",
+            "sales": 26646847
+          },
+          {
+            "dept": "BG",
+            "sales": 15288081
+          },
+          {
+            "dept": "BJ",
+            "sales": 12365045
+          },
+          {
+            "dept": "BB",
+            "sales": 11961081
+          },
+          {
+            "dept": "BL",
+            "sales": 11733795
+          },
+          {
+            "dept": "BN",
+            "sales": 7842683
+          },
+          {
+            "dept": "BK",
+            "sales": 6337477
+          },
+          {
+            "dept": "BM",
+            "sales": 5655225
+          },
+          {
+            "dept": "DB",
+            "sales": 4245045
+          },
+          {
+            "dept": "DA",
+            "sales": 3422523
+          },
+          {
+            "dept": "AJ",
+            "sales": 3322631
+          },
+          {
+            "dept": "BD",
+            "sales": 2040541
+          },
+          {
+            "dept": "BI",
+            "sales": 803423
+          },
+          {
+            "dept": "BO",
+            "sales": 689928
+          },
+          {
+            "dept": "X",
+            "sales": 180180
+          }
+        ]
+      },
+      {
+        "employeeId": "132639",
+        "smtName": "PADRI ASLAM FAHRAM",
+        "targetMtd": 242580645,
+        "actualMtd": 262739191,
+        "gap": 20158546,
+        "achievementPercent": 108.31,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BC",
+            "sales": 64635405
+          },
+          {
+            "dept": "BF",
+            "sales": 37009045
+          },
+          {
+            "dept": "BD",
+            "sales": 24282883
+          },
+          {
+            "dept": "BJ",
+            "sales": 21069784
+          },
+          {
+            "dept": "BG",
+            "sales": 19571180
+          },
+          {
+            "dept": "BP",
+            "sales": 18468882
+          },
+          {
+            "dept": "BQ",
+            "sales": 17349892
+          },
+          {
+            "dept": "BA",
+            "sales": 10059018
+          },
+          {
+            "dept": "BE",
+            "sales": 7385586
+          },
+          {
+            "dept": "BN",
+            "sales": 6549822
+          },
+          {
+            "dept": "BB",
+            "sales": 6506252
+          },
+          {
+            "dept": "BM",
+            "sales": 5683694
+          },
+          {
+            "dept": "BK",
+            "sales": 5631351
+          },
+          {
+            "dept": "BR",
+            "sales": 5582883
+          },
+          {
+            "dept": "BL",
+            "sales": 5356937
+          },
+          {
+            "dept": "AJ",
+            "sales": 2754955
+          },
+          {
+            "dept": "BO",
+            "sales": 2549730
+          },
+          {
+            "dept": "DB",
+            "sales": 2151351
+          },
+          {
+            "dept": "X",
+            "sales": 750150
+          },
+          {
+            "dept": "FA",
+            "sales": 140541
+          }
+        ]
+      },
+      {
+        "employeeId": "195099",
+        "smtName": "ZAHWATUZZUKHRUFIAH",
+        "targetMtd": 242580645,
+        "actualMtd": 261355855,
+        "gap": 18775210,
+        "achievementPercent": 107.74,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BC",
+            "sales": 44068577
+          },
+          {
+            "dept": "BA",
+            "sales": 31813081
+          },
+          {
+            "dept": "BG",
+            "sales": 29861712
+          },
+          {
+            "dept": "BP",
+            "sales": 27437099
+          },
+          {
+            "dept": "BD",
+            "sales": 22564865
+          },
+          {
+            "dept": "BJ",
+            "sales": 21041712
+          },
+          {
+            "dept": "BR",
+            "sales": 16266270
+          },
+          {
+            "dept": "BE",
+            "sales": 11529009
+          },
+          {
+            "dept": "BQ",
+            "sales": 10474811
+          },
+          {
+            "dept": "BK",
+            "sales": 9327676
+          },
+          {
+            "dept": "BL",
+            "sales": 6992901
+          },
+          {
+            "dept": "DC",
+            "sales": 5404505
+          },
+          {
+            "dept": "BM",
+            "sales": 5073568
+          },
+          {
+            "dept": "BB",
+            "sales": 4299838
+          },
+          {
+            "dept": "BF",
+            "sales": 4014414
+          },
+          {
+            "dept": "BN",
+            "sales": 3901402
+          },
+          {
+            "dept": "AJ",
+            "sales": 2868468
+          },
+          {
+            "dept": "DB",
+            "sales": 1263964
+          },
+          {
+            "dept": "BH",
+            "sales": 1170270
+          },
+          {
+            "dept": "DA",
+            "sales": 539640
+          },
+          {
+            "dept": "DD",
+            "sales": 494505
+          },
+          {
+            "dept": "BO",
+            "sales": 493604
+          },
+          {
+            "dept": "BI",
+            "sales": 453964
+          },
+          {
+            "dept": "X",
+            "sales": 180180
+          }
+        ]
+      },
+      {
+        "employeeId": "195197",
+        "smtName": "NANDA DWIKY PAMUNGKAS",
+        "targetMtd": 242580645,
+        "actualMtd": 256070112,
+        "gap": 13489467,
+        "achievementPercent": 105.56,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BR",
+            "sales": 88926126
+          },
+          {
+            "dept": "BQ",
+            "sales": 47926629
+          },
+          {
+            "dept": "BF",
+            "sales": 27483874
+          },
+          {
+            "dept": "BG",
+            "sales": 13011261
+          },
+          {
+            "dept": "BD",
+            "sales": 11358559
+          },
+          {
+            "dept": "BL",
+            "sales": 11005586
+          },
+          {
+            "dept": "BJ",
+            "sales": 9303694
+          },
+          {
+            "dept": "BN",
+            "sales": 8960382
+          },
+          {
+            "dept": "BM",
+            "sales": 6214865
+          },
+          {
+            "dept": "BK",
+            "sales": 6004685
+          },
+          {
+            "dept": "BE",
+            "sales": 5618198
+          },
+          {
+            "dept": "BI",
+            "sales": 4949550
+          },
+          {
+            "dept": "BP",
+            "sales": 3474775
+          },
+          {
+            "dept": "DB",
+            "sales": 2809910
+          },
+          {
+            "dept": "BB",
+            "sales": 2688757
+          },
+          {
+            "dept": "BO",
+            "sales": 2499297
+          },
+          {
+            "dept": "AJ",
+            "sales": 1451982
+          },
+          {
+            "dept": "DA",
+            "sales": 900000
+          },
+          {
+            "dept": "DD",
+            "sales": 754054
+          },
+          {
+            "dept": "X",
+            "sales": 675676
+          },
+          {
+            "dept": "DC",
+            "sales": 674775
+          },
+          {
+            "dept": "FA",
+            "sales": 53153
+          }
+        ]
+      },
+      {
+        "employeeId": "193288",
+        "smtName": "ELI FITRIANI",
+        "targetMtd": 227096774,
+        "actualMtd": 252444189,
+        "gap": 25347415,
+        "achievementPercent": 111.16,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BR",
+            "sales": 47522072
+          },
+          {
+            "dept": "BQ",
+            "sales": 35552883
+          },
+          {
+            "dept": "BC",
+            "sales": 22520721
+          },
+          {
+            "dept": "BB",
+            "sales": 20123324
+          },
+          {
+            "dept": "BP",
+            "sales": 18230811
+          },
+          {
+            "dept": "BJ",
+            "sales": 18133243
+          },
+          {
+            "dept": "BN",
+            "sales": 16825405
+          },
+          {
+            "dept": "BF",
+            "sales": 15399640
+          },
+          {
+            "dept": "BM",
+            "sales": 14900000
+          },
+          {
+            "dept": "BE",
+            "sales": 10627027
+          },
+          {
+            "dept": "BA",
+            "sales": 9637838
+          },
+          {
+            "dept": "BL",
+            "sales": 8106847
+          },
+          {
+            "dept": "BD",
+            "sales": 3943387
+          },
+          {
+            "dept": "AJ",
+            "sales": 3762270
+          },
+          {
+            "dept": "BK",
+            "sales": 2117802
+          },
+          {
+            "dept": "BI",
+            "sales": 1932432
+          },
+          {
+            "dept": "BG",
+            "sales": 1292811
+          },
+          {
+            "dept": "DC",
+            "sales": 1214595
+          },
+          {
+            "dept": "X",
+            "sales": 900450
+          },
+          {
+            "dept": "DB",
+            "sales": 336937
+          },
+          {
+            "dept": "FA",
+            "sales": 188018
+          },
+          {
+            "dept": "DD",
+            "sales": 76126
+          }
+        ]
+      },
+      {
+        "employeeId": "132524",
+        "smtName": "DERRY ADHITYA RAHMAN",
+        "targetMtd": 242580645,
+        "actualMtd": 252083618,
+        "gap": 9502973,
+        "achievementPercent": 103.92,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BF",
+            "sales": 57286505
+          },
+          {
+            "dept": "BG",
+            "sales": 39310378
+          },
+          {
+            "dept": "BA",
+            "sales": 30629279
+          },
+          {
+            "dept": "BJ",
+            "sales": 23667514
+          },
+          {
+            "dept": "BP",
+            "sales": 19353207
+          },
+          {
+            "dept": "BC",
+            "sales": 10697180
+          },
+          {
+            "dept": "BB",
+            "sales": 9548108
+          },
+          {
+            "dept": "BR",
+            "sales": 8405045
+          },
+          {
+            "dept": "BD",
+            "sales": 8236054
+          },
+          {
+            "dept": "BL",
+            "sales": 7878198
+          },
+          {
+            "dept": "BQ",
+            "sales": 7601838
+          },
+          {
+            "dept": "BH",
+            "sales": 5403604
+          },
+          {
+            "dept": "BN",
+            "sales": 5364324
+          },
+          {
+            "dept": "BM",
+            "sales": 4637486
+          },
+          {
+            "dept": "AJ",
+            "sales": 3599099
+          },
+          {
+            "dept": "BI",
+            "sales": 3476036
+          },
+          {
+            "dept": "BK",
+            "sales": 2611802
+          },
+          {
+            "dept": "DB",
+            "sales": 2345946
+          },
+          {
+            "dept": "BO",
+            "sales": 1475168
+          },
+          {
+            "dept": "X",
+            "sales": 895451
+          },
+          {
+            "dept": "DD",
+            "sales": 319730
+          },
+          {
+            "dept": "FA",
+            "sales": 237117
+          }
+        ]
+      },
+      {
+        "employeeId": "176509",
+        "smtName": "GINARTI SURWIJAYANTI",
+        "targetMtd": 227096774,
+        "actualMtd": 242876982,
+        "gap": 15780208,
+        "achievementPercent": 106.95,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BF",
+            "sales": 45691784
+          },
+          {
+            "dept": "BA",
+            "sales": 28336865
+          },
+          {
+            "dept": "BC",
+            "sales": 18736937
+          },
+          {
+            "dept": "BR",
+            "sales": 17778919
+          },
+          {
+            "dept": "BG",
+            "sales": 17406712
+          },
+          {
+            "dept": "BN",
+            "sales": 16907081
+          },
+          {
+            "dept": "BB",
+            "sales": 16082468
+          },
+          {
+            "dept": "BP",
+            "sales": 12676721
+          },
+          {
+            "dept": "BJ",
+            "sales": 12145315
+          },
+          {
+            "dept": "BM",
+            "sales": 9922703
+          },
+          {
+            "dept": "BI",
+            "sales": 8247477
+          },
+          {
+            "dept": "BD",
+            "sales": 8196324
+          },
+          {
+            "dept": "AJ",
+            "sales": 7780288
+          },
+          {
+            "dept": "BE",
+            "sales": 6574775
+          },
+          {
+            "dept": "BQ",
+            "sales": 5212432
+          },
+          {
+            "dept": "BL",
+            "sales": 4304955
+          },
+          {
+            "dept": "BK",
+            "sales": 3658919
+          },
+          {
+            "dept": "DB",
+            "sales": 2239640
+          },
+          {
+            "dept": "BO",
+            "sales": 976667
+          },
+          {
+            "dept": "X",
+            "sales": 956490
+          }
+        ]
+      },
+      {
+        "employeeId": "199595",
+        "smtName": "INTAN RAMADHANI PERMATASARI",
+        "targetMtd": 227096774,
+        "actualMtd": 238728852,
+        "gap": 11632078,
+        "achievementPercent": 105.12,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BF",
+            "sales": 29862252
+          },
+          {
+            "dept": "BG",
+            "sales": 26581086
+          },
+          {
+            "dept": "BC",
+            "sales": 25402703
+          },
+          {
+            "dept": "BD",
+            "sales": 22185586
+          },
+          {
+            "dept": "BR",
+            "sales": 19327117
+          },
+          {
+            "dept": "BI",
+            "sales": 15409775
+          },
+          {
+            "dept": "BB",
+            "sales": 15271171
+          },
+          {
+            "dept": "BK",
+            "sales": 12899559
+          },
+          {
+            "dept": "BA",
+            "sales": 12790991
+          },
+          {
+            "dept": "BJ",
+            "sales": 11891586
+          },
+          {
+            "dept": "BE",
+            "sales": 10140559
+          },
+          {
+            "dept": "BQ",
+            "sales": 8146486
+          },
+          {
+            "dept": "BP",
+            "sales": 7073892
+          },
+          {
+            "dept": "BL",
+            "sales": 6386757
+          },
+          {
+            "dept": "BM",
+            "sales": 5232450
+          },
+          {
+            "dept": "BN",
+            "sales": 4979459
+          },
+          {
+            "dept": "AJ",
+            "sales": 2060270
+          },
+          {
+            "dept": "BO",
+            "sales": 1546432
+          },
+          {
+            "dept": "X",
+            "sales": 1465676
+          },
+          {
+            "dept": "DB",
+            "sales": 1303604
+          },
+          {
+            "dept": "FA",
+            "sales": 237117
+          }
+        ]
+      },
+      {
+        "employeeId": "185702",
+        "smtName": "YULINA JULIANTI",
+        "targetMtd": 227096774,
+        "actualMtd": 233238990,
+        "gap": 6142216,
+        "achievementPercent": 102.7,
+        "category": "STAR",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BR",
+            "sales": 47479910
+          },
+          {
+            "dept": "BA",
+            "sales": 29005405
+          },
+          {
+            "dept": "BN",
+            "sales": 27605946
+          },
+          {
+            "dept": "BG",
+            "sales": 27290712
+          },
+          {
+            "dept": "BJ",
+            "sales": 20319279
+          },
+          {
+            "dept": "BM",
+            "sales": 12975676
+          },
+          {
+            "dept": "BE",
+            "sales": 10806396
+          },
+          {
+            "dept": "BB",
+            "sales": 9435081
+          },
+          {
+            "dept": "BL",
+            "sales": 8149640
+          },
+          {
+            "dept": "BP",
+            "sales": 8145117
+          },
+          {
+            "dept": "BC",
+            "sales": 8107207
+          },
+          {
+            "dept": "BF",
+            "sales": 4862162
+          },
+          {
+            "dept": "BD",
+            "sales": 4335081
+          },
+          {
+            "dept": "BK",
+            "sales": 3567144
+          },
+          {
+            "dept": "BQ",
+            "sales": 3233874
+          },
+          {
+            "dept": "BI",
+            "sales": 2358468
+          },
+          {
+            "dept": "BH",
+            "sales": 2340541
+          },
+          {
+            "dept": "AJ",
+            "sales": 1405135
+          },
+          {
+            "dept": "X",
+            "sales": 1398198
+          },
+          {
+            "dept": "DB",
+            "sales": 1336937
+          },
+          {
+            "dept": "BO",
+            "sales": 353784
+          },
+          {
+            "dept": "DD",
+            "sales": 125495
+          }
+        ]
+      },
+      {
+        "employeeId": "132594",
+        "smtName": "WAWIS NAWAWIS, S.SOS",
+        "targetMtd": 263019355,
+        "actualMtd": 203505285,
+        "gap": -59514070,
+        "achievementPercent": 77.37,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BC",
+            "sales": 45850450
+          },
+          {
+            "dept": "BF",
+            "sales": 35365459
+          },
+          {
+            "dept": "BA",
+            "sales": 28373423
+          },
+          {
+            "dept": "BR",
+            "sales": 19519820
+          },
+          {
+            "dept": "BM",
+            "sales": 10941856
+          },
+          {
+            "dept": "BG",
+            "sales": 10823234
+          },
+          {
+            "dept": "BL",
+            "sales": 7702791
+          },
+          {
+            "dept": "BB",
+            "sales": 7228847
+          },
+          {
+            "dept": "BJ",
+            "sales": 6446937
+          },
+          {
+            "dept": "DB",
+            "sales": 6390757
+          },
+          {
+            "dept": "BK",
+            "sales": 6240991
+          },
+          {
+            "dept": "BD",
+            "sales": 5403604
+          },
+          {
+            "dept": "BN",
+            "sales": 4011261
+          },
+          {
+            "dept": "AJ",
+            "sales": 3567387
+          },
+          {
+            "dept": "BP",
+            "sales": 2071171
+          },
+          {
+            "dept": "BQ",
+            "sales": 1620721
+          },
+          {
+            "dept": "X",
+            "sales": 1319519
+          },
+          {
+            "dept": "BH",
+            "sales": 809910
+          },
+          {
+            "dept": "BO",
+            "sales": 540090
+          },
+          {
+            "dept": "BI",
+            "sales": 359459
+          },
+          {
+            "dept": "FA",
+            "sales": 237117
+          }
+        ]
+      },
+      {
+        "employeeId": "185203",
+        "smtName": "AGUNG BAHRONI",
+        "targetMtd": 263019355,
+        "actualMtd": 201768019,
+        "gap": -61251336,
+        "achievementPercent": 76.71,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BI",
+            "sales": 36110811
+          },
+          {
+            "dept": "DC",
+            "sales": 31530631
+          },
+          {
+            "dept": "BA",
+            "sales": 31163964
+          },
+          {
+            "dept": "BR",
+            "sales": 14639640
+          },
+          {
+            "dept": "BC",
+            "sales": 13917207
+          },
+          {
+            "dept": "BJ",
+            "sales": 12673604
+          },
+          {
+            "dept": "BK",
+            "sales": 10162432
+          },
+          {
+            "dept": "BE",
+            "sales": 9909009
+          },
+          {
+            "dept": "BL",
+            "sales": 6645225
+          },
+          {
+            "dept": "BF",
+            "sales": 5709009
+          },
+          {
+            "dept": "BD",
+            "sales": 5111712
+          },
+          {
+            "dept": "BG",
+            "sales": 4457658
+          },
+          {
+            "dept": "BN",
+            "sales": 4453874
+          },
+          {
+            "dept": "BQ",
+            "sales": 3331532
+          },
+          {
+            "dept": "BM",
+            "sales": 2920721
+          },
+          {
+            "dept": "AJ",
+            "sales": 2334144
+          },
+          {
+            "dept": "BB",
+            "sales": 2101351
+          },
+          {
+            "dept": "DB",
+            "sales": 1709009
+          },
+          {
+            "dept": "BP",
+            "sales": 1709009
+          },
+          {
+            "dept": "BH",
+            "sales": 990090
+          },
+          {
+            "dept": "X",
+            "sales": 180180
+          },
+          {
+            "dept": "BO",
+            "sales": 134234
+          },
+          {
+            "dept": "FA",
+            "sales": 53153
+          }
+        ]
+      },
+      {
+        "employeeId": "191275",
+        "smtName": "MUSOFA",
+        "targetMtd": 242580645,
+        "actualMtd": 161761558,
+        "gap": -80819087,
+        "achievementPercent": 66.68,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 28955027
+          },
+          {
+            "dept": "BF",
+            "sales": 18281532
+          },
+          {
+            "dept": "BC",
+            "sales": 18016216
+          },
+          {
+            "dept": "BL",
+            "sales": 11920375
+          },
+          {
+            "dept": "BK",
+            "sales": 11036757
+          },
+          {
+            "dept": "BB",
+            "sales": 10856811
+          },
+          {
+            "dept": "BG",
+            "sales": 10266667
+          },
+          {
+            "dept": "BP",
+            "sales": 9185586
+          },
+          {
+            "dept": "BE",
+            "sales": 8535135
+          },
+          {
+            "dept": "BD",
+            "sales": 8312631
+          },
+          {
+            "dept": "BI",
+            "sales": 6710829
+          },
+          {
+            "dept": "BJ",
+            "sales": 5311892
+          },
+          {
+            "dept": "BN",
+            "sales": 3854703
+          },
+          {
+            "dept": "BH",
+            "sales": 3602703
+          },
+          {
+            "dept": "AJ",
+            "sales": 3230811
+          },
+          {
+            "dept": "BM",
+            "sales": 2227568
+          },
+          {
+            "dept": "DB",
+            "sales": 790991
+          },
+          {
+            "dept": "BO",
+            "sales": 665324
+          },
+          {
+            "dept": "X",
+            "sales": 278064
+          }
+        ]
+      },
+      {
+        "employeeId": "193931",
+        "smtName": "DIKI SAEFULLAH",
+        "targetMtd": 242580645,
+        "actualMtd": 145357009,
+        "gap": -97223636,
+        "achievementPercent": 59.92,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BI",
+            "sales": 18945180
+          },
+          {
+            "dept": "BB",
+            "sales": 14272613
+          },
+          {
+            "dept": "BN",
+            "sales": 13938072
+          },
+          {
+            "dept": "BF",
+            "sales": 13743333
+          },
+          {
+            "dept": "BR",
+            "sales": 13220721
+          },
+          {
+            "dept": "BP",
+            "sales": 9453153
+          },
+          {
+            "dept": "BL",
+            "sales": 8441872
+          },
+          {
+            "dept": "BJ",
+            "sales": 7898739
+          },
+          {
+            "dept": "BD",
+            "sales": 7704505
+          },
+          {
+            "dept": "BC",
+            "sales": 7656757
+          },
+          {
+            "dept": "BG",
+            "sales": 5584685
+          },
+          {
+            "dept": "BA",
+            "sales": 4683784
+          },
+          {
+            "dept": "BQ",
+            "sales": 4051351
+          },
+          {
+            "dept": "BM",
+            "sales": 3926252
+          },
+          {
+            "dept": "BK",
+            "sales": 3797027
+          },
+          {
+            "dept": "DB",
+            "sales": 2561261
+          },
+          {
+            "dept": "AJ",
+            "sales": 2236036
+          },
+          {
+            "dept": "X",
+            "sales": 855856
+          },
+          {
+            "dept": "DC",
+            "sales": 809910
+          },
+          {
+            "dept": "BO",
+            "sales": 717568
+          },
+          {
+            "dept": "DA",
+            "sales": 539640
+          },
+          {
+            "dept": "FA",
+            "sales": 470901
+          },
+          {
+            "dept": "BH",
+            "sales": 404955
+          },
+          {
+            "dept": "DD",
+            "sales": 298694
+          }
+        ]
+      },
+      {
+        "employeeId": "188530",
+        "smtName": "ANGGUN MAHARANI",
+        "targetMtd": 242580645,
+        "actualMtd": 140727264,
+        "gap": -101853381,
+        "achievementPercent": 58.01,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 36753171
+          },
+          {
+            "dept": "BG",
+            "sales": 14891550
+          },
+          {
+            "dept": "BQ",
+            "sales": 14842360
+          },
+          {
+            "dept": "BB",
+            "sales": 13931568
+          },
+          {
+            "dept": "BI",
+            "sales": 12629730
+          },
+          {
+            "dept": "BD",
+            "sales": 8663063
+          },
+          {
+            "dept": "DB",
+            "sales": 7271171
+          },
+          {
+            "dept": "BJ",
+            "sales": 5438919
+          },
+          {
+            "dept": "BM",
+            "sales": 5207982
+          },
+          {
+            "dept": "BL",
+            "sales": 4156938
+          },
+          {
+            "dept": "BN",
+            "sales": 3379099
+          },
+          {
+            "dept": "AJ",
+            "sales": 3318919
+          },
+          {
+            "dept": "BF",
+            "sales": 2700000
+          },
+          {
+            "dept": "BP",
+            "sales": 2071171
+          },
+          {
+            "dept": "BK",
+            "sales": 1620721
+          },
+          {
+            "dept": "BR",
+            "sales": 1440541
+          },
+          {
+            "dept": "X",
+            "sales": 1327045
+          },
+          {
+            "dept": "BO",
+            "sales": 1060811
+          },
+          {
+            "dept": "BH",
+            "sales": 809910
+          },
+          {
+            "dept": "DA",
+            "sales": 539640
+          }
+        ]
+      },
+      {
+        "employeeId": "132941",
+        "smtName": "MUHAMAD RAMADHAN",
+        "targetMtd": 263019355,
+        "actualMtd": 129434782,
+        "gap": -133584573,
+        "achievementPercent": 49.21,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 27880198
+          },
+          {
+            "dept": "BG",
+            "sales": 21869963
+          },
+          {
+            "dept": "BC",
+            "sales": 13781982
+          },
+          {
+            "dept": "BP",
+            "sales": 12198270
+          },
+          {
+            "dept": "BM",
+            "sales": 11897838
+          },
+          {
+            "dept": "BF",
+            "sales": 8105856
+          },
+          {
+            "dept": "BR",
+            "sales": 7074414
+          },
+          {
+            "dept": "BL",
+            "sales": 6215521
+          },
+          {
+            "dept": "BJ",
+            "sales": 5037838
+          },
+          {
+            "dept": "BB",
+            "sales": 2983802
+          },
+          {
+            "dept": "BK",
+            "sales": 2875676
+          },
+          {
+            "dept": "BE",
+            "sales": 2521892
+          },
+          {
+            "dept": "AJ",
+            "sales": 1808108
+          },
+          {
+            "dept": "DB",
+            "sales": 1547748
+          },
+          {
+            "dept": "BN",
+            "sales": 1036577
+          },
+          {
+            "dept": "BD",
+            "sales": 917117
+          },
+          {
+            "dept": "BQ",
+            "sales": 675676
+          },
+          {
+            "dept": "DC",
+            "sales": 674775
+          },
+          {
+            "dept": "DD",
+            "sales": 197297
+          },
+          {
+            "dept": "BO",
+            "sales": 134234
+          },
+          {
+            "dept": "X",
+            "sales": 0
+          }
+        ]
+      },
+      {
+        "employeeId": "195098",
+        "smtName": "ALFITO FARRAS SHALIH",
+        "targetMtd": 242580645,
+        "actualMtd": 117235530,
+        "gap": -125345115,
+        "achievementPercent": 48.33,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BC",
+            "sales": 38145151
+          },
+          {
+            "dept": "BF",
+            "sales": 28530739
+          },
+          {
+            "dept": "BA",
+            "sales": 16754955
+          },
+          {
+            "dept": "BD",
+            "sales": 4895495
+          },
+          {
+            "dept": "BJ",
+            "sales": 4625225
+          },
+          {
+            "dept": "BB",
+            "sales": 4185586
+          },
+          {
+            "dept": "BR",
+            "sales": 3385586
+          },
+          {
+            "dept": "BQ",
+            "sales": 2520721
+          },
+          {
+            "dept": "BG",
+            "sales": 2340541
+          },
+          {
+            "dept": "BM",
+            "sales": 2056757
+          },
+          {
+            "dept": "AJ",
+            "sales": 1918018
+          },
+          {
+            "dept": "BL",
+            "sales": 1809189
+          },
+          {
+            "dept": "BP",
+            "sales": 1800000
+          },
+          {
+            "dept": "BK",
+            "sales": 1659459
+          },
+          {
+            "dept": "BI",
+            "sales": 1134234
+          },
+          {
+            "dept": "BO",
+            "sales": 540090
+          },
+          {
+            "dept": "FA",
+            "sales": 395676
+          },
+          {
+            "dept": "DD",
+            "sales": 314685
+          },
+          {
+            "dept": "BN",
+            "sales": 116216
+          },
+          {
+            "dept": "DA",
+            "sales": 107207
+          },
+          {
+            "dept": "X",
+            "sales": 0
+          }
+        ]
+      },
+      {
+        "employeeId": "199450",
+        "smtName": "AMELIA ADIYA PRAMESTI",
+        "targetMtd": 227096774,
+        "actualMtd": 98085259,
+        "gap": -129011515,
+        "achievementPercent": 43.19,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BA",
+            "sales": 13998216
+          },
+          {
+            "dept": "BD",
+            "sales": 13263964
+          },
+          {
+            "dept": "BQ",
+            "sales": 8203640
+          },
+          {
+            "dept": "BR",
+            "sales": 8060757
+          },
+          {
+            "dept": "BJ",
+            "sales": 7854180
+          },
+          {
+            "dept": "BP",
+            "sales": 6718937
+          },
+          {
+            "dept": "BH",
+            "sales": 6420721
+          },
+          {
+            "dept": "BM",
+            "sales": 5844144
+          },
+          {
+            "dept": "BF",
+            "sales": 5807676
+          },
+          {
+            "dept": "BG",
+            "sales": 5585420
+          },
+          {
+            "dept": "BB",
+            "sales": 5088739
+          },
+          {
+            "dept": "BK",
+            "sales": 2436036
+          },
+          {
+            "dept": "BL",
+            "sales": 2176775
+          },
+          {
+            "dept": "BN",
+            "sales": 1674072
+          },
+          {
+            "dept": "AJ",
+            "sales": 1421532
+          },
+          {
+            "dept": "BO",
+            "sales": 1409640
+          },
+          {
+            "dept": "DB",
+            "sales": 1097297
+          },
+          {
+            "dept": "X",
+            "sales": 999820
+          },
+          {
+            "dept": "BI",
+            "sales": 781081
+          },
+          {
+            "dept": "FA",
+            "sales": 242432
+          }
+        ]
+      },
+      {
+        "employeeId": "179846",
+        "smtName": "WAWAN ADWANDI",
+        "targetMtd": 263019355,
+        "actualMtd": 85639964,
+        "gap": -177379391,
+        "achievementPercent": 32.56,
+        "category": "AVERAGE",
+        "updatedDate": "100%",
+        "deptBreakdown": [
+          {
+            "dept": "BF",
+            "sales": 13901802
+          },
+          {
+            "dept": "BD",
+            "sales": 11825225
+          },
+          {
+            "dept": "BA",
+            "sales": 8857676
+          },
+          {
+            "dept": "BP",
+            "sales": 8692829
+          },
+          {
+            "dept": "BR",
+            "sales": 7899099
+          },
+          {
+            "dept": "BQ",
+            "sales": 7382883
+          },
+          {
+            "dept": "BG",
+            "sales": 5066703
+          },
+          {
+            "dept": "BI",
+            "sales": 4046847
+          },
+          {
+            "dept": "BB",
+            "sales": 3627928
+          },
+          {
+            "dept": "BK",
+            "sales": 3072162
+          },
+          {
+            "dept": "BL",
+            "sales": 2589369
+          },
+          {
+            "dept": "BJ",
+            "sales": 2153153
+          },
+          {
+            "dept": "AJ",
+            "sales": 1744505
+          },
+          {
+            "dept": "BN",
+            "sales": 1663550
+          },
+          {
+            "dept": "DA",
+            "sales": 1350450
+          },
+          {
+            "dept": "BM",
+            "sales": 850450
+          },
+          {
+            "dept": "DB",
+            "sales": 709928
+          },
+          {
+            "dept": "X",
+            "sales": 676126
+          },
+          {
+            "dept": "BO",
+            "sales": 205405
+          }
+        ]
+      },
+      {
+        "employeeId": "93886",
+        "smtName": "JAEBI",
+        "targetMtd": 15515152,
+        "actualMtd": 2856774,
+        "gap": -12658378,
+        "achievementPercent": 18.41,
+        "category": "AVERAGE",
+        "updatedDate": "31-Des-2026",
+        "deptBreakdown": [
+          {
+            "dept": "DB",
+            "sales": 2141441
+          },
+          {
+            "dept": "AJ",
+            "sales": 450450
+          },
+          {
+            "dept": "BJ",
+            "sales": 175694
+          },
+          {
+            "dept": "BO",
+            "sales": 89189
+          },
+          {
+            "dept": "BG",
+            "sales": 0
+          }
+        ]
+      }
+    ],
+    "dailyQueue": [],
+    "buddySessions": [],
+    "transactions": [],
+    "dailyReports": [],
+    "auditLog": [
+      {
+        "id": "AUD-SHEET-1",
+        "timestamp": "2026-12-31T11:08:38+07:00",
+        "user": "Store Supervisor / Admin",
+        "action": "CANCEL_BUDDY_SESSION",
+        "previousValue": "Session=SES-MYB03SDS-2-R38S ACTIVE",
+        "newValue": "CANCELLED (Dibatalkan Admin)"
+      },
+      {
+        "id": "AUD-SHEET-2",
+        "timestamp": "2026-12-31T10:25:14+07:00",
+        "user": "132524",
+        "action": "START_BUDDY_SESSION",
+        "previousValue": "Queue#4, nextIdx=1",
+        "newValue": "Slot=L1-B, Session=SES-MYB03SDS-2-R38S, nextIdx=2"
+      },
+      {
+        "id": "AUD-SHEET-3",
+        "timestamp": "2026-12-31T10:25:05+07:00",
+        "user": "102466",
+        "action": "COMPLETE_BUDDY_SALE",
+        "previousValue": "Session=SES-MYB033UL-1-1SDF ACTIVE",
+        "newValue": "Status=COMPLETED, Outcome=SUCCESS, Value=3500000, Fpro=1, Comser=250000, Duration=24s"
+      },
+      {
+        "id": "AUD-SHEET-4",
+        "timestamp": "2026-12-31T10:24:42+07:00",
+        "user": "102466",
+        "action": "START_BUDDY_SESSION",
+        "previousValue": "Queue#3, nextIdx=0",
+        "newValue": "Slot=L1-A, Session=SES-MYB033UL-1-1SDF, nextIdx=1"
+      },
+      {
+        "id": "AUD-SHEET-5",
+        "timestamp": "2026-12-31T10:24:27+07:00",
+        "user": "132639",
+        "action": "GPS_LOGIN_CHECKIN_REGISTERED",
+        "previousValue": "UNREGISTERED",
+        "newValue": "132639#5 @ -6.024600,106.069900 (0m/500m, acc=n/a)"
+      },
+      {
+        "id": "AUD-SHEET-6",
+        "timestamp": "2026-12-31T10:24:27+07:00",
+        "user": "GPS_LOGIN:132639",
+        "action": "REGISTER_SMT_TO_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "132639#5"
+      },
+      {
+        "id": "AUD-SHEET-7",
+        "timestamp": "2026-12-31T10:24:19+07:00",
+        "user": "132524",
+        "action": "GPS_LOGIN_CHECKIN_REGISTERED",
+        "previousValue": "UNREGISTERED",
+        "newValue": "132524#4 @ -6.024600,106.069900 (0m/500m, acc=n/a)"
+      },
+      {
+        "id": "AUD-SHEET-8",
+        "timestamp": "2026-12-31T10:24:19+07:00",
+        "user": "GPS_LOGIN:132524",
+        "action": "REGISTER_SMT_TO_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "132524#4"
+      },
+      {
+        "id": "AUD-SHEET-9",
+        "timestamp": "2026-12-31T10:24:10+07:00",
+        "user": "102466",
+        "action": "GPS_LOGIN_CHECKIN_REGISTERED",
+        "previousValue": "UNREGISTERED",
+        "newValue": "102466#3 @ -6.024600,106.069900 (0m/500m, acc=n/a)"
+      },
+      {
+        "id": "AUD-SHEET-10",
+        "timestamp": "2026-12-31T10:24:10+07:00",
+        "user": "GPS_LOGIN:102466",
+        "action": "REGISTER_SMT_TO_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "102466#3"
+      },
+      {
+        "id": "AUD-SHEET-11",
+        "timestamp": "2026-12-30T15:06:14+07:00",
+        "user": "Store Supervisor / Admin",
+        "action": "REGISTER_SMT_TO_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "132524#2"
+      },
+      {
+        "id": "AUD-SHEET-12",
+        "timestamp": "2026-12-30T15:06:10+07:00",
+        "user": "Store Supervisor / Admin",
+        "action": "REGISTER_SMT_TO_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "102466#1"
+      },
+      {
+        "id": "AUD-SHEET-13",
+        "timestamp": "2026-12-29T20:33:39+07:00",
+        "user": "Store Supervisor / Admin",
+        "action": "UPDATE_SYSTEM_SETTINGS",
+        "previousValue": "22:10 | slots=3 | geo=-6.0246,106.0699 r=2000m",
+        "newValue": "22:10 | slots=3 | geo=-6.0246,106.0699 r=2000m"
+      },
+      {
+        "id": "AUD-SHEET-14",
+        "timestamp": "2026-12-29T20:33:14+07:00",
+        "user": "SYSTEM",
+        "action": "INITIALIZE_DAILY_QUEUE",
+        "previousValue": "NONE",
+        "newValue": "Date=2026-12-29, SMT=8, Rotation=L1-A"
+      }
+    ],
+    "announcements": [],
+    "processedOpIds": [],
+    "nextQueueSequence": 1,
+    "announcementSequence": 1,
+    "stateVersion": 2
+  },
+  "credentials": {
+    "adminPasscodeHash": null,
+    "smtPinHashes": {},
+    "smtOtpChallenges": {}
+  }
+}

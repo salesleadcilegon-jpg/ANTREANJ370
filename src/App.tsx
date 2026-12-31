@@ -19,7 +19,18 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { AuthSessionUser, PublicQueueSnapshot } from './types/buddyQueue';
-import { fetchSnapshot, loginWithRole, setAuthToken } from './services/apiClient';
+import {
+  clearStoredSmtSession,
+  fetchAuthStatus,
+  fetchSnapshot,
+  getAuthToken,
+  loadDailySnapshotCache,
+  loadStoredSmtSession,
+  loginWithRole,
+  saveDailySnapshotCache,
+  saveStoredSmtSession,
+  setAuthToken,
+} from './services/apiClient';
 import { ShowroomIntro3D } from './components/ShowroomIntro3D';
 import { AuthModal } from './components/AuthModal';
 import { PublicQueueDisplay } from './pages/PublicQueueDisplay';
@@ -68,13 +79,22 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<AppView>('display');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [snapshot, setSnapshot] = useState<PublicQueueSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<PublicQueueSnapshot | null>(() =>
+    loadDailySnapshotCache(),
+  );
   const [syncError, setSyncError] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalDefaultTab, setAuthModalDefaultTab] = useState<'SMT' | 'ADMIN' | 'DISPLAY'>('SMT');
-  const [authUser, setAuthUser] = useState<AuthSessionUser>({
-    role: 'DISPLAY',
-    displayName: 'Public Queue Display',
+  const [authUser, setAuthUser] = useState<AuthSessionUser>(() => {
+    const saved = loadStoredSmtSession();
+    if (saved) {
+      setAuthToken(saved.token);
+      return saved.user;
+    }
+    return {
+      role: 'DISPLAY',
+      displayName: 'Public Queue Display',
+    };
   });
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -102,7 +122,21 @@ export default function App() {
   const handleSnapshotIncoming = useCallback(
     (next: PublicQueueSnapshot) => {
       consecutiveFailuresRef.current = 0;
-      setSnapshot(next);
+      setSnapshot((prev) => {
+        // Never allow a transient cold-lambda response on the same operational day with a lower
+        // stateVersion to wipe a populated queue back to empty on screen.
+        if (
+          prev &&
+          prev.settings.operationalDate === next.settings.operationalDate &&
+          next.stateVersion < prev.stateVersion &&
+          prev.waitingQueue.length + prev.activeSessions.length >
+            next.waitingQueue.length + next.activeSessions.length
+        ) {
+          return prev;
+        }
+        saveDailySnapshotCache(next);
+        return next;
+      });
       setSyncError(null);
 
       const incomingReminderId = next.latestReminder?.reminderId ?? null;
@@ -153,10 +187,30 @@ export default function App() {
     [handleSnapshotIncoming],
   );
 
+  // Verify restored daily SMT session silently on mount; revert to DISPLAY if expired/invalid
+  useEffect(() => {
+    const saved = loadStoredSmtSession();
+    if (!saved) return;
+    setAuthToken(saved.token);
+    fetchAuthStatus()
+      .then((res) => {
+        if (res.user?.role === 'SMT' && res.user.employeeId) {
+          setAuthUser(res.user);
+        } else {
+          clearStoredSmtSession();
+          setAuthToken(null);
+          setAuthUser({ role: 'DISPLAY', displayName: 'Public Queue Display' });
+        }
+      })
+      .catch(() => {
+        // Keep session in memory/localStorage until next successful check
+      });
+  }, []);
+
   // Single fresh snapshot fetch on mount & when switching menu tabs
   // (continuous SSE + polling stays scoped strictly to Dashboard)
   useEffect(() => {
-    void loadSnapshotNow();
+    void loadSnapshotNow(true);
   }, [activeView, loadSnapshotNow]);
 
   // Realtime SSE stream (/api/stream) + 2.5s polling + focus re-sync ONLY on the Dashboard page
@@ -243,13 +297,20 @@ export default function App() {
     ) => {
       setAuthUser(user);
       if (extra?.snapshot) {
+        saveDailySnapshotCache(extra.snapshot);
         setSnapshot(extra.snapshot);
       }
       if (user.role === 'SMT') {
+        const tok = getAuthToken() || loadStoredSmtSession()?.token;
+        if (tok) {
+          saveStoredSmtSession(tok, user, extra?.snapshot?.settings.operationalDate);
+        }
         setActiveView('smt');
       } else if (user.role === 'ADMIN') {
+        clearStoredSmtSession();
         setActiveView('admin');
       } else {
+        clearStoredSmtSession();
         setActiveView('display');
       }
       showToast(
@@ -261,6 +322,7 @@ export default function App() {
   );
 
   const handleLogout = useCallback(async () => {
+    clearStoredSmtSession();
     try {
       await loginWithRole({ role: 'DISPLAY' });
     } catch {

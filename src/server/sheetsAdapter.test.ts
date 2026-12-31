@@ -4,9 +4,11 @@ import {
   buildDatabaseFromTabRows,
   mergeRemoteAndLocalDb,
   normalizeSheetDate,
+  parseWibTimestampMs,
 } from './sheetsAdapter';
 import {
   createInitialDatabase,
+  evaluateClosingAndRollover,
   getWaitingQueue,
   registerSmtToQueue,
   startBuddySession,
@@ -118,3 +120,84 @@ test('mergeRemoteAndLocalDb preserves populated local queue if remote came back 
   const merged = mergeRemoteAndLocalDb(localDb, emptyRemote);
   assert.equal(getWaitingQueue(merged).length, 2);
 });
+
+test('parseWibTimestampMs treats timezone-less Sheets timestamps as +07:00 WIB (no 7-hour drift)', () => {
+  const withOffset = parseWibTimestampMs('2026-12-31T10:00:00+07:00');
+  const withoutOffset = parseWibTimestampMs('2026-12-31 10:00:00');
+  const olderWithoutOffset = parseWibTimestampMs('2026-12-31 09:00:00');
+  assert.equal(withoutOffset, withOffset);
+  assert.ok(olderWithoutOffset < withOffset);
+});
+
+test('buildDatabaseFromTabRows parses formatted Queue_Number values like #1 and 2,00 without dropping rows', () => {
+  const base = createInitialDatabase(wib('2026-12-31', '10:00:00'), { smtMaster: MASTER });
+  const db = buildDatabaseFromTabRows(
+    {
+      SYSTEM_SETTINGS: [
+        ['Setting_Key', 'Setting_Value'],
+        ['operational_date', '2026-12-31'],
+        ['system_status', 'OPEN'],
+      ],
+      SMT_MASTER: [
+        ['Employee_ID', 'SMT_Name', 'Photo_URL', 'Active_Status', 'Role', 'Specialty', 'WhatsApp_Number'],
+        ['101', 'ANDI', '', 'ACTIVE', 'SMT', 'Living', '62811111111'],
+        ['102', 'BUDI', '', 'ACTIVE', 'SMT', 'Dining', '62822222222'],
+      ],
+      DAILY_QUEUE: [
+        ['Date', 'Queue_ID', 'Employee_ID', 'SMT_Name', 'Queue_Number', 'Queue_Status', 'Created_At', 'Updated_At'],
+        ['2026-12-31', 'Q-2026-12-31-001', '101', 'ANDI', '#1', 'WAITING', '2026-12-31 09:00:00', '2026-12-31 09:00:00'],
+        ['2026-12-31', 'Q-2026-12-31-002', '102', 'BUDI', '2,00', 'WAITING', '2026-12-31 09:05:00', '2026-12-31 09:05:00'],
+      ],
+    },
+    base,
+  );
+  const waiting = getWaitingQueue(db);
+  assert.deepEqual(
+    waiting.map((w) => ({ id: w.employeeId, num: w.queueNumber })),
+    [
+      { id: '101', num: 1 },
+      { id: '102', num: 2 },
+    ],
+  );
+});
+
+test('mergeRemoteAndLocalDb breaks equal-timestamp ties in favor of active BUDDY status', () => {
+  const t0 = wib('2026-12-31', '09:00:00');
+  let localDb = createInitialDatabase(t0, { smtMaster: MASTER });
+  localDb = registerSmtToQueue(localDb, { employeeId: '101', actor: 'GPS_LOGIN:101', now: t0 }).db;
+  const remoteDb = structuredClone(localDb);
+  // Simulate same second updatedAt: local started Buddy, remote still WAITING
+  localDb.dailyQueue[0].queueStatus = 'BUDDY';
+  localDb.dailyQueue[0].updatedAt = '2026-12-31T09:05:00+07:00';
+  remoteDb.dailyQueue[0].queueStatus = 'WAITING';
+  remoteDb.dailyQueue[0].updatedAt = '2026-12-31 09:05:00';
+
+  const merged = mergeRemoteAndLocalDb(localDb, remoteDb);
+  assert.equal(merged.dailyQueue[0].queueStatus, 'BUDDY');
+});
+
+test('Registered SMT queue persists all day until 22:09 WIB and only freezes at 22:10 WIB', () => {
+  const loginTime = wib('2026-12-31', '09:15:00');
+  let db = createInitialDatabase(loginTime, { smtMaster: MASTER });
+  db = registerSmtToQueue(db, { employeeId: '101', actor: 'GPS_LOGIN:101', now: loginTime }).db;
+  db = registerSmtToQueue(db, { employeeId: '102', actor: 'GPS_LOGIN:102', now: loginTime }).db;
+
+  // Afternoon check & late evening before closing -> queue still intact & OPEN
+  const afternoon = evaluateClosingAndRollover(db, wib('2026-12-31', '14:30:00'));
+  assert.equal(afternoon.changed, false);
+  assert.equal(afternoon.db.settings.systemStatus, 'OPEN');
+  assert.equal(getWaitingQueue(afternoon.db).length, 2);
+
+  const beforeClose = evaluateClosingAndRollover(afternoon.db, wib('2026-12-31', '22:09:59'));
+  assert.equal(beforeClose.changed, false);
+  assert.equal(beforeClose.db.settings.systemStatus, 'OPEN');
+  assert.equal(getWaitingQueue(beforeClose.db).length, 2);
+
+  // At 22:10 WIB -> frozen & closed
+  const atClose = evaluateClosingAndRollover(beforeClose.db, wib('2026-12-31', '22:10:00'));
+  assert.equal(atClose.changed, true);
+  assert.equal(atClose.db.settings.systemStatus, 'CLOSED');
+  assert.equal(getWaitingQueue(atClose.db).length, 0);
+  assert.equal(atClose.db.dailyQueue.filter((q) => q.queueStatus === 'FROZEN').length, 2);
+});
+

@@ -86,6 +86,27 @@ export function getPersistenceMode(): 'google_sheets' | 'gas_lockservice' | 'loc
 }
 
 let hasAttemptedInitialHydration = false;
+let hasHydratedRemoteSuccessfully = false;
+
+export function resetRemoteSyncStateForTest(): void {
+  hasAttemptedInitialHydration = false;
+  hasHydratedRemoteSuccessfully = false;
+  lastRemoteRefreshMs = 0;
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 12000,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
   try {
@@ -121,6 +142,7 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
         hasAttemptedInitialHydration = true;
         const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
         if (hydrated?.ok) {
+          hasHydratedRemoteSuccessfully = true;
           parsed.db = mergeRemoteAndLocalDb(parsed.db, hydrated.db);
           await writeLocalEnvelope(parsed);
         }
@@ -138,6 +160,9 @@ async function ensureLocalDataFile(): Promise<PersistedEnvelope> {
   const baseDb = createInitialDatabase(new Date());
   hasAttemptedInitialHydration = true;
   const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+  if (hydrated?.ok) {
+    hasHydratedRemoteSuccessfully = true;
+  }
   const initial: PersistedEnvelope = {
     db: hydrated?.ok ? hydrated.db : baseDb,
     credentials: {
@@ -540,22 +565,44 @@ export function normalizeSheetDate(raw: unknown): string {
   return s;
 }
 
-function parseTimestampMs(ts: string | null | undefined): number {
-  if (!ts) return 0;
-  const parsed = Date.parse(ts);
-  return Number.isFinite(parsed) ? parsed : 0;
+/**
+ * Parses timestamps coming back from Google Sheets / Apps Script as WIB (+07:00)
+ * when no explicit timezone offset (Z or ±HH:MM) is present.
+ * Prevents an older sheet row from appearing 7 hours newer than a live WIB timestamp.
+ */
+export function parseWibTimestampMs(ts: string | null | undefined): number {
+  const s = String(ts ?? '').trim();
+  if (!s) return 0;
+  // Already has explicit timezone offset (Z or +HH:MM / -HH:MM / +HHMM)
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const parsed = Date.parse(s);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  // YYYY-MM-DD HH:mm:ss or YYYY-MM-DDTHH:mm:ss without timezone -> interpret as WIB (+07:00)
+  const localIsoMatch = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/);
+  if (localIsoMatch) {
+    const parsed = Date.parse(`${localIsoMatch[1]}T${localIsoMatch[2]}+07:00`);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  // Date-only YYYY-MM-DD -> midnight WIB
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const parsed = Date.parse(`${s}T00:00:00+07:00`);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const fallback = Date.parse(s);
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 
 function maxQueueActivityMs(db: BuddyQueueDatabase, opDate: string): number {
   let maxMs = 0;
   for (const q of db.dailyQueue) {
     if (q.date === opDate) {
-      maxMs = Math.max(maxMs, parseTimestampMs(q.updatedAt), parseTimestampMs(q.createdAt));
+      maxMs = Math.max(maxMs, parseWibTimestampMs(q.updatedAt), parseWibTimestampMs(q.createdAt));
     }
   }
   for (const s of db.buddySessions) {
     if (s.date === opDate) {
-      maxMs = Math.max(maxMs, parseTimestampMs(s.endTime), parseTimestampMs(s.startTime));
+      maxMs = Math.max(maxMs, parseWibTimestampMs(s.endTime), parseWibTimestampMs(s.startTime));
     }
   }
   return maxMs;
@@ -613,7 +660,7 @@ export function mergeRemoteAndLocalDb(
     txById.set(t.transactionId, { ...t, date: d });
   }
   merged.transactions = Array.from(txById.values()).sort(
-    (a, b) => parseTimestampMs(b.transactionTime) - parseTimestampMs(a.transactionTime),
+    (a, b) => parseWibTimestampMs(b.transactionTime) - parseWibTimestampMs(a.transactionTime),
   );
 
   // Union-merge buddySessions by sessionId (prefer completed/cancelled/unfinished over active)
@@ -640,14 +687,14 @@ export function mergeRemoteAndLocalDb(
       sessionById.set(normalized.sessionId, normalized);
     } else if (
       rNew === rOld &&
-      parseTimestampMs(normalized.endTime || normalized.startTime) >=
-        parseTimestampMs(existing.endTime || existing.startTime)
+      parseWibTimestampMs(normalized.endTime || normalized.startTime) >=
+        parseWibTimestampMs(existing.endTime || existing.startTime)
     ) {
       sessionById.set(normalized.sessionId, normalized);
     }
   }
   merged.buddySessions = Array.from(sessionById.values()).sort(
-    (a, b) => parseTimestampMs(b.startTime) - parseTimestampMs(a.startTime),
+    (a, b) => parseWibTimestampMs(b.startTime) - parseWibTimestampMs(a.startTime),
   );
 
   // Normalize & union-merge dailyQueue by (date, employeeId) so concurrent logins never wipe each other
@@ -660,6 +707,9 @@ export function mergeRemoteAndLocalDb(
     merged.smtMaster,
   );
 
+  const queueStatusRank = (st: DailyQueueEntry['queueStatus']) =>
+    st === 'BUDDY' ? 5 : st === 'PAUSED' ? 4 : st === 'WAITING' ? 3 : st === 'FROZEN' ? 2 : 1;
+
   const queueByKey = new Map<string, DailyQueueEntry>();
   const upsertQueue = (entry: DailyQueueEntry) => {
     const key = `${entry.date}::${entry.employeeId.toUpperCase()}`;
@@ -668,12 +718,15 @@ export function mergeRemoteAndLocalDb(
       queueByKey.set(key, entry);
       return;
     }
-    const tNew = parseTimestampMs(entry.updatedAt) || parseTimestampMs(entry.createdAt);
-    const tOld = parseTimestampMs(existing.updatedAt) || parseTimestampMs(existing.createdAt);
+    const tNew = parseWibTimestampMs(entry.updatedAt) || parseWibTimestampMs(entry.createdAt);
+    const tOld = parseWibTimestampMs(existing.updatedAt) || parseWibTimestampMs(existing.createdAt);
     if (tNew > tOld) {
       queueByKey.set(key, entry);
-    } else if (tNew === tOld && entry.queueNumber > existing.queueNumber) {
-      queueByKey.set(key, entry);
+    } else if (tNew === tOld) {
+      const rankDiff = queueStatusRank(entry.queueStatus) - queueStatusRank(existing.queueStatus);
+      if (rankDiff > 0 || (rankDiff === 0 && entry.queueNumber > existing.queueNumber)) {
+        queueByKey.set(key, entry);
+      }
     }
   };
 
@@ -687,8 +740,8 @@ export function mergeRemoteAndLocalDb(
     .filter((q) => q.date === opDate)
     .sort((a, b) => {
       if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber;
-      const ca = parseTimestampMs(a.createdAt);
-      const cb = parseTimestampMs(b.createdAt);
+      const ca = parseWibTimestampMs(a.createdAt);
+      const cb = parseWibTimestampMs(b.createdAt);
       if (ca !== cb) return ca - cb;
       return a.employeeId.localeCompare(b.employeeId);
     });
@@ -835,12 +888,17 @@ export function buildDatabaseFromTabRows(
     const queueId = (r[1] ?? '').trim();
     const employeeId = (r[2] ?? '').trim().toUpperCase();
     const smtName = (r[3] ?? '').trim();
-    const queueNumber = Number(r[4]);
+    const rawNumText = String(r[4] ?? '').replace(/^[#\s]+/, '').trim();
+    const parsedNum = parseLocaleNumber(rawNumText);
+    const queueNumber =
+      rawNumText && Number.isFinite(parsedNum) && parsedNum > 0
+        ? Math.round(parsedNum)
+        : i + 1;
     const queueStatus = (r[5] ?? 'WAITING').trim().toUpperCase() as DailyQueueEntry['queueStatus'];
-    if (!date || !queueId || !employeeId || !Number.isFinite(queueNumber)) continue;
+    if (!date || !employeeId) continue;
     parsedQueue.push({
       date,
-      queueId,
+      queueId: queueId || `Q-${date}-${String(queueNumber).padStart(3, '0')}`,
       employeeId,
       smtName: smtName || employeeId,
       queueNumber,
@@ -851,8 +909,8 @@ export function buildDatabaseFromTabRows(
         queueStatus === 'OFFLINE'
           ? queueStatus
           : 'WAITING',
-      createdAt: (r[6] ?? wib.isoWib).trim(),
-      updatedAt: (r[7] ?? wib.isoWib).trim(),
+      createdAt: (r[6] ?? wib.isoWib).trim() || wib.isoWib,
+      updatedAt: (r[7] ?? wib.isoWib).trim() || wib.isoWib,
     });
   }
   const cleanedQueue = filterOrphanedDummyQueue(parsedQueue, db.smtMaster);
@@ -1054,11 +1112,15 @@ export async function hydrateDatabaseFromGoogleSheet(
   const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
   if (gasUrl) {
     try {
-      const resp = await fetch(gasUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'READ_ALL', secret: process.env.GAS_SHARED_SECRET ?? '' }),
-      });
+      const resp = await fetchWithTimeout(
+        gasUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'READ_ALL', secret: process.env.GAS_SHARED_SECRET ?? '' }),
+        },
+        12000,
+      );
       if (resp.ok) {
         const json = (await resp.json().catch(() => ({}))) as {
           ok?: boolean;
@@ -1426,17 +1488,26 @@ async function syncToGasLockService(db: BuddyQueueDatabase): Promise<void> {
   if (parsedUrl.protocol !== 'https:') {
     throw new Error('GAS_WEBAPP_URL must use HTTPS');
   }
-  const resp = await fetch(gasUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      action: 'SYNC_SNAPSHOT',
-      secret: process.env.GAS_SHARED_SECRET ?? '',
-      db,
-    }),
-  });
+  const resp = await fetchWithTimeout(
+    gasUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'SYNC_SNAPSHOT',
+        secret: process.env.GAS_SHARED_SECRET ?? '',
+        allowQueueDelete: false,
+        db,
+      }),
+    },
+    18000,
+  );
   if (!resp.ok) {
     throw new Error(`GAS LockService HTTP ${resp.status}`);
+  }
+  const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string; code?: string };
+  if (json.ok === false) {
+    throw new Error(json.error || `GAS LockService error (${json.code || 'UNKNOWN'})`);
   }
 }
 
@@ -1471,6 +1542,17 @@ export async function saveSmtWhatsappToGas(
 let lastRemoteRefreshMs = 0;
 const REMOTE_REFRESH_INTERVAL_MS = 2500;
 
+async function hydrateRemoteWithRetry(attempts = 2): Promise<Awaited<ReturnType<typeof hydrateDatabaseFromGoogleSheet>> | null> {
+  for (let i = 0; i < attempts; i++) {
+    const res = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+    if (res?.ok) return res;
+    if (i < attempts - 1) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+  return null;
+}
+
 export async function readEnvelope(options?: {
   refreshRemoteIfStale?: boolean;
   forceRemoteRefresh?: boolean;
@@ -1481,13 +1563,17 @@ export async function readEnvelope(options?: {
     const canSyncRemote = mode === 'gas_lockservice' || mode === 'google_sheets';
     const shouldRefresh =
       canSyncRemote &&
-      (options?.forceRemoteRefresh ||
+      (!hasHydratedRemoteSuccessfully ||
+        options?.forceRemoteRefresh ||
         (options?.refreshRemoteIfStale &&
           Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS));
+    let remoteHydratedThisCall = false;
     if (shouldRefresh) {
       lastRemoteRefreshMs = Date.now();
-      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+      const hydrated = await hydrateRemoteWithRetry(options?.forceRemoteRefresh ? 2 : 1);
       if (hydrated?.ok) {
+        hasHydratedRemoteSuccessfully = true;
+        remoteHydratedThisCall = true;
         const prevSerialized = JSON.stringify({
           q: env.db.dailyQueue,
           s: env.db.buddySessions,
@@ -1518,7 +1604,10 @@ export async function readEnvelope(options?: {
     if (evaluated.changed) {
       env.db = evaluated.db;
       await writeLocalEnvelope(env);
-      await replicateExternally(env.db);
+      // Read paths NEVER overwrite remote Google Sheets unless we actually confirmed remote state first.
+      if (!canSyncRemote || remoteHydratedThisCall || hasHydratedRemoteSuccessfully) {
+        await replicateExternally(env.db);
+      }
     }
     return env;
   });
@@ -1544,13 +1633,21 @@ export async function mutateEnvelope<T>(
   return runSerialized(async () => {
     const current = await ensureLocalDataFile();
     const mode = getPersistenceMode();
+    const canSyncRemote = mode === 'gas_lockservice' || mode === 'google_sheets';
     // Always pull & union-merge remote state before mutating so concurrent serverless instances
     // never overwrite each other's queue entries or reset the daily queue to empty.
-    if (!options?.skipRemoteMerge && (mode === 'gas_lockservice' || mode === 'google_sheets')) {
-      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+    if (!options?.skipRemoteMerge && canSyncRemote) {
+      const hydrated = await hydrateRemoteWithRetry(2);
       if (hydrated?.ok) {
+        hasHydratedRemoteSuccessfully = true;
         current.db = mergeRemoteAndLocalDb(current.db, hydrated.db);
         lastRemoteRefreshMs = Date.now();
+      } else if (!hasHydratedRemoteSuccessfully) {
+        const err = new Error(
+          'Sinkronisasi Google Sheets sedang sibuk. Silakan coba ulang beberapa detik lagi agar data antrian SMT lain tidak tertimpa.',
+        );
+        (err as Error & { statusCode?: number }).statusCode = 503;
+        throw err;
       }
     }
     const evaluated = evaluateClosingAndRollover(current.db, new Date(), 'SYSTEM_CLOCK');
@@ -1560,7 +1657,9 @@ export async function mutateEnvelope<T>(
     const { envelope, result, changed } = await mutator(current);
     if (changed || evaluated.changed) {
       await writeLocalEnvelope(envelope);
-      await replicateExternally(envelope.db);
+      if (!canSyncRemote || hasHydratedRemoteSuccessfully) {
+        await replicateExternally(envelope.db);
+      }
     }
     return result;
   });

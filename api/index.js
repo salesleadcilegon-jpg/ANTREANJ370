@@ -6950,6 +6950,16 @@ function getPersistenceMode() {
   return "local_atomic_store";
 }
 var hasAttemptedInitialHydration = false;
+var hasHydratedRemoteSuccessfully = false;
+async function fetchWithTimeout(url, init = {}, timeoutMs = 12e3) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function ensureLocalDataFile() {
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
@@ -6982,6 +6992,7 @@ async function ensureLocalDataFile() {
         hasAttemptedInitialHydration = true;
         const hydrated2 = await hydrateDatabaseFromGoogleSheet().catch(() => null);
         if (hydrated2?.ok) {
+          hasHydratedRemoteSuccessfully = true;
           parsed.db = mergeRemoteAndLocalDb(parsed.db, hydrated2.db);
           await writeLocalEnvelope(parsed);
         }
@@ -6996,6 +7007,9 @@ async function ensureLocalDataFile() {
   const baseDb = createInitialDatabase(/* @__PURE__ */ new Date());
   hasAttemptedInitialHydration = true;
   const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+  if (hydrated?.ok) {
+    hasHydratedRemoteSuccessfully = true;
+  }
   const initial = {
     db: hydrated?.ok ? hydrated.db : baseDb,
     credentials: {
@@ -7312,21 +7326,35 @@ function normalizeSheetDate(raw) {
   }
   return s;
 }
-function parseTimestampMs(ts) {
-  if (!ts) return 0;
-  const parsed = Date.parse(ts);
-  return Number.isFinite(parsed) ? parsed : 0;
+function parseWibTimestampMs(ts) {
+  const s = String(ts ?? "").trim();
+  if (!s) return 0;
+  if (/(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const parsed = Date.parse(s);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const localIsoMatch = s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/);
+  if (localIsoMatch) {
+    const parsed = Date.parse(`${localIsoMatch[1]}T${localIsoMatch[2]}+07:00`);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const parsed = Date.parse(`${s}T00:00:00+07:00`);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const fallback = Date.parse(s);
+  return Number.isFinite(fallback) ? fallback : 0;
 }
 function maxQueueActivityMs(db, opDate) {
   let maxMs = 0;
   for (const q of db.dailyQueue) {
     if (q.date === opDate) {
-      maxMs = Math.max(maxMs, parseTimestampMs(q.updatedAt), parseTimestampMs(q.createdAt));
+      maxMs = Math.max(maxMs, parseWibTimestampMs(q.updatedAt), parseWibTimestampMs(q.createdAt));
     }
   }
   for (const s of db.buddySessions) {
     if (s.date === opDate) {
-      maxMs = Math.max(maxMs, parseTimestampMs(s.endTime), parseTimestampMs(s.startTime));
+      maxMs = Math.max(maxMs, parseWibTimestampMs(s.endTime), parseWibTimestampMs(s.startTime));
     }
   }
   return maxMs;
@@ -7369,7 +7397,7 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
     txById.set(t.transactionId, { ...t, date: d });
   }
   merged.transactions = Array.from(txById.values()).sort(
-    (a, b) => parseTimestampMs(b.transactionTime) - parseTimestampMs(a.transactionTime)
+    (a, b) => parseWibTimestampMs(b.transactionTime) - parseWibTimestampMs(a.transactionTime)
   );
   const sessionRank = (s) => s.sessionStatus === "COMPLETED" ? 4 : s.sessionStatus === "CANCELLED" ? 3 : s.sessionStatus === "UNFINISHED" ? 2 : 1;
   const sessionById = /* @__PURE__ */ new Map();
@@ -7385,12 +7413,12 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
     const rOld = sessionRank(existing);
     if (rNew > rOld) {
       sessionById.set(normalized.sessionId, normalized);
-    } else if (rNew === rOld && parseTimestampMs(normalized.endTime || normalized.startTime) >= parseTimestampMs(existing.endTime || existing.startTime)) {
+    } else if (rNew === rOld && parseWibTimestampMs(normalized.endTime || normalized.startTime) >= parseWibTimestampMs(existing.endTime || existing.startTime)) {
       sessionById.set(normalized.sessionId, normalized);
     }
   }
   merged.buddySessions = Array.from(sessionById.values()).sort(
-    (a, b) => parseTimestampMs(b.startTime) - parseTimestampMs(a.startTime)
+    (a, b) => parseWibTimestampMs(b.startTime) - parseWibTimestampMs(a.startTime)
   );
   const cleanRemoteQueue = filterOrphanedDummyQueue(
     remoteDb.dailyQueue.map((q) => ({ ...q, date: normalizeSheetDate(q.date) || q.date })),
@@ -7400,6 +7428,7 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
     localDb.dailyQueue.map((q) => ({ ...q, date: normalizeSheetDate(q.date) || q.date })),
     merged.smtMaster
   );
+  const queueStatusRank = (st) => st === "BUDDY" ? 5 : st === "PAUSED" ? 4 : st === "WAITING" ? 3 : st === "FROZEN" ? 2 : 1;
   const queueByKey = /* @__PURE__ */ new Map();
   const upsertQueue = (entry) => {
     const key = `${entry.date}::${entry.employeeId.toUpperCase()}`;
@@ -7408,12 +7437,15 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
       queueByKey.set(key, entry);
       return;
     }
-    const tNew = parseTimestampMs(entry.updatedAt) || parseTimestampMs(entry.createdAt);
-    const tOld = parseTimestampMs(existing.updatedAt) || parseTimestampMs(existing.createdAt);
+    const tNew = parseWibTimestampMs(entry.updatedAt) || parseWibTimestampMs(entry.createdAt);
+    const tOld = parseWibTimestampMs(existing.updatedAt) || parseWibTimestampMs(existing.createdAt);
     if (tNew > tOld) {
       queueByKey.set(key, entry);
-    } else if (tNew === tOld && entry.queueNumber > existing.queueNumber) {
-      queueByKey.set(key, entry);
+    } else if (tNew === tOld) {
+      const rankDiff = queueStatusRank(entry.queueStatus) - queueStatusRank(existing.queueStatus);
+      if (rankDiff > 0 || rankDiff === 0 && entry.queueNumber > existing.queueNumber) {
+        queueByKey.set(key, entry);
+      }
     }
   };
   for (const q of cleanRemoteQueue) upsertQueue(q);
@@ -7422,8 +7454,8 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
   const allMergedQueue = Array.from(queueByKey.values());
   const todayEntries = allMergedQueue.filter((q) => q.date === opDate).sort((a, b) => {
     if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber;
-    const ca = parseTimestampMs(a.createdAt);
-    const cb = parseTimestampMs(b.createdAt);
+    const ca = parseWibTimestampMs(a.createdAt);
+    const cb = parseWibTimestampMs(b.createdAt);
     if (ca !== cb) return ca - cb;
     return a.employeeId.localeCompare(b.employeeId);
   });
@@ -7546,18 +7578,20 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
     const queueId = (r[1] ?? "").trim();
     const employeeId = (r[2] ?? "").trim().toUpperCase();
     const smtName = (r[3] ?? "").trim();
-    const queueNumber = Number(r[4]);
+    const rawNumText = String(r[4] ?? "").replace(/^[#\s]+/, "").trim();
+    const parsedNum = parseLocaleNumber(rawNumText);
+    const queueNumber = rawNumText && Number.isFinite(parsedNum) && parsedNum > 0 ? Math.round(parsedNum) : i + 1;
     const queueStatus = (r[5] ?? "WAITING").trim().toUpperCase();
-    if (!date || !queueId || !employeeId || !Number.isFinite(queueNumber)) continue;
+    if (!date || !employeeId) continue;
     parsedQueue.push({
       date,
-      queueId,
+      queueId: queueId || `Q-${date}-${String(queueNumber).padStart(3, "0")}`,
       employeeId,
       smtName: smtName || employeeId,
       queueNumber,
       queueStatus: queueStatus === "BUDDY" || queueStatus === "PAUSED" || queueStatus === "FROZEN" || queueStatus === "OFFLINE" ? queueStatus : "WAITING",
-      createdAt: (r[6] ?? wib.isoWib).trim(),
-      updatedAt: (r[7] ?? wib.isoWib).trim()
+      createdAt: (r[6] ?? wib.isoWib).trim() || wib.isoWib,
+      updatedAt: (r[7] ?? wib.isoWib).trim() || wib.isoWib
     });
   }
   const cleanedQueue = filterOrphanedDummyQueue(parsedQueue, db.smtMaster);
@@ -7728,11 +7762,15 @@ async function hydrateDatabaseFromGoogleSheet(spreadsheetIdOverride, oauthBearer
   const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
   if (gasUrl) {
     try {
-      const resp = await fetch(gasUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "READ_ALL", secret: process.env.GAS_SHARED_SECRET ?? "" })
-      });
+      const resp = await fetchWithTimeout(
+        gasUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "READ_ALL", secret: process.env.GAS_SHARED_SECRET ?? "" })
+        },
+        12e3
+      );
       if (resp.ok) {
         const json2 = await resp.json().catch(() => ({}));
         if (json2.ok && json2.data && Array.isArray(json2.data.SMT_MASTER) && json2.data.SMT_MASTER.length > 0) {
@@ -8052,31 +8090,53 @@ async function syncToGasLockService(db) {
   if (parsedUrl.protocol !== "https:") {
     throw new Error("GAS_WEBAPP_URL must use HTTPS");
   }
-  const resp = await fetch(gasUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      action: "SYNC_SNAPSHOT",
-      secret: process.env.GAS_SHARED_SECRET ?? "",
-      db
-    })
-  });
+  const resp = await fetchWithTimeout(
+    gasUrl,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "SYNC_SNAPSHOT",
+        secret: process.env.GAS_SHARED_SECRET ?? "",
+        allowQueueDelete: false,
+        db
+      })
+    },
+    18e3
+  );
   if (!resp.ok) {
     throw new Error(`GAS LockService HTTP ${resp.status}`);
+  }
+  const json2 = await resp.json().catch(() => ({}));
+  if (json2.ok === false) {
+    throw new Error(json2.error || `GAS LockService error (${json2.code || "UNKNOWN"})`);
   }
 }
 var lastRemoteRefreshMs = 0;
 var REMOTE_REFRESH_INTERVAL_MS = 2500;
+async function hydrateRemoteWithRetry(attempts = 2) {
+  for (let i = 0; i < attempts; i++) {
+    const res = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+    if (res?.ok) return res;
+    if (i < attempts - 1) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+  return null;
+}
 async function readEnvelope(options) {
   return runSerialized(async () => {
     const env2 = await ensureLocalDataFile();
     const mode = getPersistenceMode();
     const canSyncRemote = mode === "gas_lockservice" || mode === "google_sheets";
-    const shouldRefresh = canSyncRemote && (options?.forceRemoteRefresh || options?.refreshRemoteIfStale && Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS);
+    const shouldRefresh = canSyncRemote && (!hasHydratedRemoteSuccessfully || options?.forceRemoteRefresh || options?.refreshRemoteIfStale && Date.now() - lastRemoteRefreshMs >= REMOTE_REFRESH_INTERVAL_MS);
+    let remoteHydratedThisCall = false;
     if (shouldRefresh) {
       lastRemoteRefreshMs = Date.now();
-      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+      const hydrated = await hydrateRemoteWithRetry(options?.forceRemoteRefresh ? 2 : 1);
       if (hydrated?.ok) {
+        hasHydratedRemoteSuccessfully = true;
+        remoteHydratedThisCall = true;
         const prevSerialized = JSON.stringify({
           q: env2.db.dailyQueue,
           s: env2.db.buddySessions,
@@ -8107,7 +8167,9 @@ async function readEnvelope(options) {
     if (evaluated.changed) {
       env2.db = evaluated.db;
       await writeLocalEnvelope(env2);
-      await replicateExternally(env2.db);
+      if (!canSyncRemote || remoteHydratedThisCall || hasHydratedRemoteSuccessfully) {
+        await replicateExternally(env2.db);
+      }
     }
     return env2;
   });
@@ -8128,11 +8190,19 @@ async function mutateEnvelope(mutator, options) {
   return runSerialized(async () => {
     const current = await ensureLocalDataFile();
     const mode = getPersistenceMode();
-    if (!options?.skipRemoteMerge && (mode === "gas_lockservice" || mode === "google_sheets")) {
-      const hydrated = await hydrateDatabaseFromGoogleSheet().catch(() => null);
+    const canSyncRemote = mode === "gas_lockservice" || mode === "google_sheets";
+    if (!options?.skipRemoteMerge && canSyncRemote) {
+      const hydrated = await hydrateRemoteWithRetry(2);
       if (hydrated?.ok) {
+        hasHydratedRemoteSuccessfully = true;
         current.db = mergeRemoteAndLocalDb(current.db, hydrated.db);
         lastRemoteRefreshMs = Date.now();
+      } else if (!hasHydratedRemoteSuccessfully) {
+        const err = new Error(
+          "Sinkronisasi Google Sheets sedang sibuk. Silakan coba ulang beberapa detik lagi agar data antrian SMT lain tidak tertimpa."
+        );
+        err.statusCode = 503;
+        throw err;
       }
     }
     const evaluated = evaluateClosingAndRollover(current.db, /* @__PURE__ */ new Date(), "SYSTEM_CLOCK");
@@ -8142,7 +8212,9 @@ async function mutateEnvelope(mutator, options) {
     const { envelope, result, changed } = await mutator(current);
     if (changed || evaluated.changed) {
       await writeLocalEnvelope(envelope);
-      await replicateExternally(envelope.db);
+      if (!canSyncRemote || hasHydratedRemoteSuccessfully) {
+        await replicateExternally(envelope.db);
+      }
     }
     return result;
   });
@@ -33822,7 +33894,7 @@ function createApiHandler() {
           });
           return;
         }
-        const env2 = await readEnvelope();
+        const env2 = await readEnvelope({ refreshRemoteIfStale: true });
         if (role === "ADMIN") {
           const hasEnv = Boolean(process.env.ADMIN_PASSCODE?.trim());
           const valid = hasEnv ? verifyEnvAdminPasscode(passcode) : Boolean(
@@ -34977,10 +35049,11 @@ function createApiHandler() {
       }
       sendJson(res, 404, { ok: false, error: `Endpoint tidak ditemukan: ${pathname}` });
     } catch (err) {
+      const statusCode = err && typeof err === "object" && "statusCode" in err && typeof err.statusCode === "number" ? err.statusCode : 500;
       const message = err instanceof Error ? err.message : "Terjadi kesalahan internal server.";
       console.error("[BUDDY QUEUE API Error]", err);
       if (!res.headersSent) {
-        sendJson(res, 500, { ok: false, error: message });
+        sendJson(res, statusCode, { ok: false, error: message });
       } else if (!res.writableEnded) {
         res.end();
       }
