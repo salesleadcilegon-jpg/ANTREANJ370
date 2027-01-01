@@ -10,6 +10,7 @@ import {
   MapPin,
   Pause,
   Play,
+  PlayCircle,
   ShieldCheck,
   UserCheck,
   XCircle,
@@ -311,7 +312,15 @@ export function SmtOperationPanel({
           </h1>
         </div>
 
-        <div className="hidden sm:flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="/Panduan-Simulasi-SMT-BUDDY-QUEUE.mp4"
+            download="Panduan-Simulasi-SMT-BUDDY-QUEUE.mp4"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#233A2B] border border-[#233A2B] hover:border-[#FF3B1A] text-xs font-bold text-[#EADBBF] transition-colors whitespace-nowrap"
+          >
+            <PlayCircle className="w-3.5 h-3.5 text-[#FF3B1A]" />
+            Video SMT
+          </a>
           <a
             href="/Panduan-Penggunaan-BUDDY-QUEUE.pdf"
             target="_blank"
@@ -321,14 +330,16 @@ export function SmtOperationPanel({
             <BookOpen className="w-3.5 h-3.5 text-[#FF3B1A]" />
             Panduan PDF
           </a>
-          <Button3D
-            variant="ghost"
-            size="sm"
-            onClick={onLogout}
-            icon={<LogOut className="w-4 h-4" />}
-          >
-            Keluar ({currentSmt.employeeId})
-          </Button3D>
+          <span className="hidden sm:inline-flex">
+            <Button3D
+              variant="ghost"
+              size="sm"
+              onClick={onLogout}
+              icon={<LogOut className="w-4 h-4" />}
+            >
+              Keluar ({currentSmt.employeeId})
+            </Button3D>
+          </span>
         </div>
       </div>
 

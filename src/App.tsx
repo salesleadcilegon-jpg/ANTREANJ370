@@ -14,6 +14,7 @@ import {
   ListOrdered,
   LogIn,
   LogOut,
+  PlayCircle,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -417,8 +418,19 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom Actions: PDF Manual + Login (Public) vs Logout (SMT / Admin) */}
+        {/* Bottom Actions: Video Tutorial + PDF Manual + Login (Public) vs Logout (SMT / Admin) */}
         <div className="pt-3 border-t border-[#EADBBF]/18 space-y-2">
+          <a
+            href="/Panduan-Simulasi-SMT-BUDDY-QUEUE.mp4"
+            download="Panduan-Simulasi-SMT-BUDDY-QUEUE.mp4"
+            title="Unduh Video Simulasi SMT (MP4)"
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-2xl text-xs font-semibold text-[#EADBBF]/85 hover:bg-[#EADBBF]/12 hover:text-[#EADBBF] transition-colors whitespace-nowrap ${
+              sidebarCollapsed ? 'justify-center px-0' : ''
+            }`}
+          >
+            <PlayCircle className="w-4 h-4 text-[#FF3B1A] shrink-0" />
+            {!sidebarCollapsed && <span className="truncate">Video SMT</span>}
+          </a>
           <a
             href="/Panduan-Penggunaan-BUDDY-QUEUE.pdf"
             target="_blank"
