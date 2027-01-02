@@ -105,7 +105,8 @@ function setupSpreadsheet() {
       ['last_closing_timestamp', ''],
       ['store_latitude', '-6.0246'],
       ['store_longitude', '106.0699'],
-      ['checkin_radius_meters', '500'],
+      ['checkin_radius_meters', '1000'],
+      ['state_version', '1'],
     ];
     var sRange = settingsSheet.getRange(2, 1, defaultSettings.length, 2);
     sRange.setNumberFormat('@');
@@ -338,11 +339,84 @@ function doPost(e) {
       return jsonResponse_({ ok: false, error: 'FONNTE_TOKEN / WA_GATEWAY_URL belum disetel di Script Properties.' });
     }
 
+    if (payload.action === 'REGISTER_QUEUE_ENTRY') {
+      var entry = payload.entry || {};
+      var regDate = normalizeDateStr_(entry.date) || getWibNow_().date;
+      var regEmpId = String(entry.employeeId || '').trim().toUpperCase();
+      var regName = String(entry.smtName || regEmpId).trim();
+      var nowWib = getWibNow_().isoWib;
+      if (!regEmpId) {
+        return jsonResponse_({ ok: false, error: 'Employee ID wajib diisi.' });
+      }
+      var regSheet = ss.getSheetByName('DAILY_QUEUE');
+      var regRows = readExistingDataRows_(regSheet, SHEETS_SCHEMA.DAILY_QUEUE.length, 0);
+      var regMap = {};
+      var maxSeqForDay = 0;
+      regRows.forEach(function (r) {
+        var d = normalizeDateStr_(r[0]);
+        var eid = String(r[2] || '').trim().toUpperCase();
+        if (!d || !eid) return;
+        var qNum = Math.round(Number(String(r[4] || '').replace(/[^\d]/g, ''))) || 1;
+        if (d === regDate && qNum > maxSeqForDay) maxSeqForDay = qNum;
+        regMap[d + '::' + eid] = [
+          d,
+          String(r[1] || ('Q-' + d + '-' + eid)).trim(),
+          eid,
+          String(r[3] || eid).trim(),
+          qNum,
+          String(r[5] || 'WAITING').trim().toUpperCase(),
+          String(r[6] || nowWib).trim(),
+          String(r[7] || nowWib).trim(),
+        ];
+      });
+      var regKey = regDate + '::' + regEmpId;
+      var alreadyExists = Boolean(regMap[regKey] && regMap[regKey][5] !== 'OFFLINE');
+      if (!alreadyExists) {
+        var assignedSeq = maxSeqForDay + 1;
+        regMap[regKey] = [
+          regDate,
+          'Q-' + regDate + '-' + regEmpId,
+          regEmpId,
+          regName,
+          assignedSeq,
+          'WAITING',
+          String(entry.createdAt || nowWib).trim(),
+          String(entry.updatedAt || nowWib).trim(),
+        ];
+      }
+      var outRegRows = Object.keys(regMap).map(function (k) { return regMap[k]; });
+      outRegRows.sort(function (a, b) {
+        if (a[0] !== b[0]) return a[0] < b[0] ? 1 : -1;
+        if (a[4] !== b[4]) return a[4] - b[4];
+        return parseTsWibMs_(a[6]) - parseTsWibMs_(b[6]);
+      });
+      overwriteSheetRows_(regSheet, SHEETS_SCHEMA.DAILY_QUEUE, outRegRows);
+      var regSettings = ss.getSheetByName('SYSTEM_SETTINGS');
+      var curVer = Number(getSettingValue_(regSettings, 'state_version') || '1') || 1;
+      var nextVer = alreadyExists ? curVer : curVer + 1;
+      if (!alreadyExists) {
+        setSetting_(regSettings, 'state_version', String(nextVer));
+      }
+      return jsonResponse_({
+        ok: true,
+        alreadyQueued: alreadyExists,
+        entry: regMap[regKey],
+        dailyQueue: outRegRows.filter(function (r) { return r[0] === regDate; }),
+        stateVersion: nextVer,
+        syncedAt: nowWib,
+      });
+    }
+
     if (payload.action === 'SYNC_SNAPSHOT') {
-      syncSnapshotToSheets_(ss, payload.db, {
+      var syncMeta = syncSnapshotToSheets_(ss, payload.db, {
         allowQueueDelete: payload.allowQueueDelete === true,
       });
-      return jsonResponse_({ ok: true, syncedAt: getWibNow_().isoWib });
+      return jsonResponse_({
+        ok: true,
+        syncedAt: getWibNow_().isoWib,
+        stateVersion: syncMeta.stateVersion,
+        dailyQueueCount: syncMeta.dailyQueueCount,
+      });
     }
 
     return jsonResponse_({
@@ -421,12 +495,23 @@ function readExistingDataRows_(sheet, width, dateColIdx) {
   });
 }
 
+function getSettingValue_(sheet, key) {
+  if (!sheet || sheet.getLastRow() <= 1) return '';
+  var rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 2).getDisplayValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === key) {
+      return String(rows[i][1] || '').trim();
+    }
+  }
+  return '';
+}
+
 function syncSnapshotToSheets_(ss, db, options) {
-  if (!db) return;
+  if (!db) return { stateVersion: 1, dailyQueueCount: 0 };
   var allowQueueDelete = options && options.allowQueueDelete === true;
   var opDate = normalizeDateStr_(db.settings && db.settings.operationalDate) || getWibNow_().date;
 
-  // 1. SYSTEM_SETTINGS (preserve populated values when incoming is blank)
+  // 1. SYSTEM_SETTINGS (preserve populated values when incoming is blank, enforce min 1000m radius)
   var settingsSheet = ss.getSheetByName('SYSTEM_SETTINGS');
   var existingSettings = {};
   if (settingsSheet && settingsSheet.getLastRow() > 1) {
@@ -441,6 +526,11 @@ function syncSnapshotToSheets_(ss, db, options) {
     var s = String(incoming === null || incoming === undefined ? '' : incoming).trim();
     return s !== '' ? s : (existingSettings[key] || '');
   };
+  var rawRadius = Number(db.settings.checkInRadiusMeters !== undefined ? db.settings.checkInRadiusMeters : (existingSettings['checkin_radius_meters'] || 1000));
+  var safeRadius = (!isNaN(rawRadius) && rawRadius >= 1000 && rawRadius <= 5000) ? Math.round(rawRadius) : 1000;
+  var prevStateVer = Number(existingSettings['state_version'] || '1') || 1;
+  var inStateVer = Number(db.stateVersion || '1') || 1;
+  var nextStateVer = Math.max(prevStateVer, inStateVer);
   overwriteSheetRows_(
     settingsSheet,
     SHEETS_SCHEMA.SYSTEM_SETTINGS,
@@ -454,7 +544,8 @@ function syncSnapshotToSheets_(ss, db, options) {
       ['last_closing_timestamp', db.settings.lastClosingTimestamp || ''],
       ['store_latitude', String(db.settings.storeLatitude !== undefined ? db.settings.storeLatitude : -6.0246)],
       ['store_longitude', String(db.settings.storeLongitude !== undefined ? db.settings.storeLongitude : 106.0699)],
-      ['checkin_radius_meters', String(db.settings.checkInRadiusMeters !== undefined ? db.settings.checkInRadiusMeters : 500)],
+      ['checkin_radius_meters', String(safeRadius)],
+      ['state_version', String(nextStateVer)],
     ]
   );
 
@@ -495,7 +586,7 @@ function syncSnapshotToSheets_(ss, db, options) {
     var qStatus = String(row[5] || 'WAITING').trim().toUpperCase();
     var normalized = [
       d,
-      String(row[1] || ('Q-' + d + '-' + ('000' + qNum).slice(-3))).trim(),
+      String('Q-' + d + '-' + eid).trim(),
       eid,
       String(row[3] || eid).trim(),
       qNum,
@@ -527,8 +618,9 @@ function syncSnapshotToSheets_(ss, db, options) {
     upsertQueueRow([q.date, q.queueId, q.employeeId, q.smtName, q.queueNumber, q.queueStatus, q.createdAt, q.updatedAt]);
   });
   var mergedQueueRows = Object.keys(queueMap).map(function (k) { return queueMap[k]; });
+  // Sort newest operational date FIRST so today's 40 SMT rows always live at the very top of DAILY_QUEUE
   mergedQueueRows.sort(function (a, b) {
-    if (a[0] !== b[0]) return a[0] < b[0] ? -1 : 1;
+    if (a[0] !== b[0]) return a[0] < b[0] ? 1 : -1;
     if (a[4] !== b[4]) return a[4] - b[4];
     return parseTsWibMs_(a[6]) - parseTsWibMs_(b[6]);
   });
@@ -664,11 +756,14 @@ function syncSnapshotToSheets_(ss, db, options) {
       return [a.timestamp, a.user, a.action, a.previousValue, a.newValue];
     })
   );
+
+  return { stateVersion: nextStateVer, dailyQueueCount: mergedQueueRows.length };
 }
 
 function overwriteSheetRows_(sheet, headers, rows) {
-  sheet.clearContents();
   var allRows = [headers].concat(rows);
+  var prevLastRow = sheet.getLastRow();
+  var prevLastCol = Math.max(headers.length, sheet.getLastColumn());
   if (allRows.length > 0) {
     var fullRange = sheet.getRange(1, 1, allRows.length, headers.length);
     var name = sheet.getName();
@@ -677,12 +772,19 @@ function overwriteSheetRows_(sheet, headers, rows) {
       fullRange.setNumberFormat('@');
     } else if (name === 'DAILY_QUEUE' || name === 'DAILY_REPORT') {
       sheet.getRange(1, 1, allRows.length, 1).setNumberFormat('@');
+      if (name === 'DAILY_QUEUE') {
+        sheet.getRange(1, 3, allRows.length, 1).setNumberFormat('@');
+      }
     } else if (name === 'BUDDY_SESSIONS') {
       sheet.getRange(1, 2, allRows.length, 1).setNumberFormat('@');
     } else if (name === 'TRANSACTIONS') {
       sheet.getRange(1, 3, allRows.length, 1).setNumberFormat('@');
     }
+    // Write new rows FIRST so a transient Sheets error never leaves the sheet wiped blank
     fullRange.setValues(allRows);
+    if (prevLastRow > allRows.length) {
+      sheet.getRange(allRows.length + 1, 1, prevLastRow - allRows.length, prevLastCol).clearContent();
+    }
     var headerRange = sheet.getRange(1, 1, 1, headers.length);
     headerRange.setBackground('#233A2B');
     headerRange.setFontColor('#EADBBF');

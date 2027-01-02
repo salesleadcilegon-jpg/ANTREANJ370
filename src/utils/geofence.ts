@@ -1,6 +1,8 @@
 export const DEFAULT_STORE_LATITUDE = -6.0246;
 export const DEFAULT_STORE_LONGITUDE = 106.0699;
-export const DEFAULT_CHECKIN_RADIUS_METERS = 500;
+export const MIN_CHECKIN_RADIUS_METERS = 1000;
+export const MAX_CHECKIN_RADIUS_METERS = 5000;
+export const DEFAULT_CHECKIN_RADIUS_METERS = 1000;
 
 export interface GeofenceEvaluation {
   validCoordinates: boolean;
@@ -105,7 +107,7 @@ export function sanitizeRadiusMeters(radius: number | undefined | null): number 
   if (radius > 50000) {
     return DEFAULT_CHECKIN_RADIUS_METERS;
   }
-  return Math.max(50, Math.min(5000, Math.round(radius)));
+  return Math.max(MIN_CHECKIN_RADIUS_METERS, Math.min(MAX_CHECKIN_RADIUS_METERS, Math.round(radius)));
 }
 
 /**

@@ -10,7 +10,7 @@
       "lastClosingTimestamp": null,
       "storeLatitude": -6.0246,
       "storeLongitude": 106.0699,
-      "checkInRadiusMeters": 500,
+      "checkInRadiusMeters": 1000,
       "slots": [
         {
           "slotCode": "L1-A",
@@ -250,7 +250,7 @@
         "activeStatus": "ACTIVE",
         "role": "SMT",
         "specialty": "Sales Marketing Team",
-        "whatsappNumber": ""
+        "whatsappNumber": "62895405820842"
       },
       {
         "employeeId": "191862",
@@ -348,7 +348,7 @@
         "gap": 8593507459,
         "achievementPercent": 55487.84,
         "category": "AVERAGE",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": []
       },
       {
@@ -359,7 +359,7 @@
         "gap": 180121819,
         "achievementPercent": 168.48,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -451,7 +451,7 @@
         "gap": 198770601,
         "achievementPercent": 181.94,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BF",
@@ -555,7 +555,7 @@
         "gap": 172616122,
         "achievementPercent": 165.63,
         "category": "STAR",
-        "updatedDate": "31-Des-2026",
+        "updatedDate": "1-Jan-2027",
         "deptBreakdown": [
           {
             "dept": "BQ",
@@ -647,7 +647,7 @@
         "gap": 162591899,
         "achievementPercent": 167.03,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BF",
@@ -743,7 +743,7 @@
         "gap": 134018879,
         "achievementPercent": 159.01,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BP",
@@ -847,7 +847,7 @@
         "gap": 101384334,
         "achievementPercent": 144.64,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BR",
@@ -947,7 +947,7 @@
         "gap": 59383503,
         "achievementPercent": 122.58,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BQ",
@@ -1039,7 +1039,7 @@
         "gap": 74699952,
         "achievementPercent": 130.79,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -1139,7 +1139,7 @@
         "gap": 79624783,
         "achievementPercent": 135.06,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BC",
@@ -1247,7 +1247,7 @@
         "gap": 63398129,
         "achievementPercent": 126.13,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -1359,7 +1359,7 @@
         "gap": 44836189,
         "achievementPercent": 118.48,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BR",
@@ -1455,7 +1455,7 @@
         "gap": 39367888,
         "achievementPercent": 116.23,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BR",
@@ -1555,7 +1555,7 @@
         "gap": 8779598,
         "achievementPercent": 103.34,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -1663,7 +1663,7 @@
         "gap": 5368412,
         "achievementPercent": 102.04,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -1751,7 +1751,7 @@
         "gap": 4686396,
         "achievementPercent": 101.78,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -1855,7 +1855,7 @@
         "gap": 23376323,
         "achievementPercent": 109.64,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BC",
@@ -1943,7 +1943,7 @@
         "gap": 20158546,
         "achievementPercent": 108.31,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BC",
@@ -2035,7 +2035,7 @@
         "gap": 18775210,
         "achievementPercent": 107.74,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BC",
@@ -2143,7 +2143,7 @@
         "gap": 13633611,
         "achievementPercent": 105.62,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BR",
@@ -2243,7 +2243,7 @@
         "gap": 25525794,
         "achievementPercent": 111.24,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BR",
@@ -2343,7 +2343,7 @@
         "gap": 9502973,
         "achievementPercent": 103.92,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BF",
@@ -2443,7 +2443,7 @@
         "gap": 18527591,
         "achievementPercent": 108.16,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BF",
@@ -2539,7 +2539,7 @@
         "gap": 15780208,
         "achievementPercent": 106.95,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BF",
@@ -2631,7 +2631,7 @@
         "gap": 6142216,
         "achievementPercent": 102.7,
         "category": "STAR",
-        "updatedDate": "100%",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BR",
@@ -2730,8 +2730,8 @@
         "actualMtd": 203505285,
         "gap": -59514070,
         "achievementPercent": 77.37,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BC",
@@ -2826,8 +2826,8 @@
         "actualMtd": 201768019,
         "gap": -61251336,
         "achievementPercent": 76.71,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BI",
@@ -2930,8 +2930,8 @@
         "actualMtd": 163534530,
         "gap": -79046115,
         "achievementPercent": 67.41,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -3022,8 +3022,8 @@
         "actualMtd": 145357009,
         "gap": -97223636,
         "achievementPercent": 59.92,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BI",
@@ -3130,8 +3130,8 @@
         "actualMtd": 140951588,
         "gap": -101629057,
         "achievementPercent": 58.11,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -3222,8 +3222,8 @@
         "actualMtd": 129434782,
         "gap": -133584573,
         "achievementPercent": 49.21,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -3318,8 +3318,8 @@
         "actualMtd": 117235530,
         "gap": -125345115,
         "achievementPercent": 48.33,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BC",
@@ -3414,8 +3414,8 @@
         "actualMtd": 98085259,
         "gap": -129011515,
         "achievementPercent": 43.19,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BA",
@@ -3506,8 +3506,8 @@
         "actualMtd": 89042216,
         "gap": -173977139,
         "achievementPercent": 33.85,
-        "category": "AVERAGE",
-        "updatedDate": "100%",
+        "category": "STAR",
+        "updatedDate": "3%",
         "deptBreakdown": [
           {
             "dept": "BF",
@@ -3595,7 +3595,7 @@
         "gap": -12658378,
         "achievementPercent": 18.41,
         "category": "AVERAGE",
-        "updatedDate": "31-Des-2026",
+        "updatedDate": "1-Jan-2027",
         "deptBreakdown": [
           {
             "dept": "DB",

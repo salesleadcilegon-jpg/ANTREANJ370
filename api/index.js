@@ -5680,7 +5680,9 @@ import { fileURLToPath } from "node:url";
 // src/utils/geofence.ts
 var DEFAULT_STORE_LATITUDE = -6.0246;
 var DEFAULT_STORE_LONGITUDE = 106.0699;
-var DEFAULT_CHECKIN_RADIUS_METERS = 500;
+var MIN_CHECKIN_RADIUS_METERS = 1e3;
+var MAX_CHECKIN_RADIUS_METERS = 5e3;
+var DEFAULT_CHECKIN_RADIUS_METERS = 1e3;
 var EARTH_RADIUS_METERS = 6371e3;
 function toRadians(deg) {
   return deg * Math.PI / 180;
@@ -5724,7 +5726,7 @@ function sanitizeRadiusMeters(radius) {
   if (radius > 5e4) {
     return DEFAULT_CHECKIN_RADIUS_METERS;
   }
-  return Math.max(50, Math.min(5e3, Math.round(radius)));
+  return Math.max(MIN_CHECKIN_RADIUS_METERS, Math.min(MAX_CHECKIN_RADIUS_METERS, Math.round(radius)));
 }
 function evaluateStoreGeofence(userLat, userLng, targetLat = DEFAULT_STORE_LATITUDE, targetLng = DEFAULT_STORE_LONGITUDE, radiusMeters = DEFAULT_CHECKIN_RADIUS_METERS) {
   const safeTarget = sanitizeStoreCoordinates(targetLat, targetLng);
@@ -5839,6 +5841,10 @@ function isPastClosingWib(dateInput, closingTimeWib = "22:10") {
 
 // src/shared/queueLogic.ts
 var ROTATION_ORDER = ["L1-A", "L1-B", "L2-A"];
+function makeDailyQueueId(date, employeeId) {
+  const cleanEmp = String(employeeId ?? "").trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+  return `Q-${date}-${cleanEmp || "SMT"}`;
+}
 var DEFAULT_STANDBY_SLOTS = [
   {
     slotCode: "L1-A",
@@ -5881,9 +5887,9 @@ function createInitialDatabase(now = /* @__PURE__ */ new Date(), options) {
   const sourceMaster = options?.smtMaster ?? DEFAULT_SMT_MASTER;
   const activeSmts = sourceMaster.filter((s) => s.activeStatus === "ACTIVE");
   const dailyQueue = seedQueue ? activeSmts.map((smt, idx) => ({
-    queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, "0")}`,
+    queueId: makeDailyQueueId(wib.date, smt.employeeId),
     date: wib.date,
-    employeeId: smt.employeeId,
+    employeeId: smt.employeeId.trim().toUpperCase(),
     smtName: smt.smtName,
     queueNumber: idx + 1,
     queueStatus: "WAITING",
@@ -6380,14 +6386,15 @@ function completeBuddySession(inputDb, params) {
     }
     const newSeq = db.nextQueueSequence++;
     if (existingQueueRow) {
+      existingQueueRow.queueId = makeDailyQueueId(db.settings.operationalDate, session.employeeId);
       existingQueueRow.queueNumber = newSeq;
       existingQueueRow.queueStatus = "WAITING";
       existingQueueRow.updatedAt = wib.isoWib;
     } else {
       db.dailyQueue.push({
-        queueId: `Q-${db.settings.operationalDate}-${String(newSeq).padStart(3, "0")}`,
+        queueId: makeDailyQueueId(db.settings.operationalDate, session.employeeId),
         date: db.settings.operationalDate,
-        employeeId: session.employeeId,
+        employeeId: session.employeeId.trim().toUpperCase(),
         smtName: session.smtName,
         queueNumber: newSeq,
         queueStatus: "WAITING",
@@ -6535,12 +6542,16 @@ function registerSmtToQueue(inputDb, params) {
   if (db.settings.systemStatus !== "OPEN") {
     return { ok: false, db, code: "STORE_CLOSING", error: "Tidak dapat menambah antrian saat status operasional CLOSING/CLOSED." };
   }
-  const smt = db.smtMaster.find((s) => s.employeeId === params.employeeId && s.activeStatus === "ACTIVE");
+  const normalizedEmpId = params.employeeId.trim().toUpperCase();
+  const smt = db.smtMaster.find(
+    (s) => s.employeeId.trim().toUpperCase() === normalizedEmpId && s.activeStatus === "ACTIVE"
+  );
   if (!smt) {
     return { ok: false, db, code: "SMT_NOT_FOUND", error: "SMT aktif tidak ditemukan di SMT_MASTER." };
   }
+  const canonicalEmpId = smt.employeeId.trim().toUpperCase();
   const alreadyQueued = db.dailyQueue.find(
-    (q) => q.date === db.settings.operationalDate && q.employeeId === smt.employeeId && q.queueStatus !== "OFFLINE"
+    (q) => q.date === db.settings.operationalDate && q.employeeId.trim().toUpperCase() === canonicalEmpId && q.queueStatus !== "OFFLINE"
   );
   if (alreadyQueued) {
     return { ok: false, db, code: "DUPLICATE_QUEUE", error: `${smt.smtName} sudah terdaftar di antrian hari ini.` };
@@ -6551,9 +6562,9 @@ function registerSmtToQueue(inputDb, params) {
   }
   const seq = db.nextQueueSequence++;
   const entry = {
-    queueId: `Q-${db.settings.operationalDate}-${String(seq).padStart(3, "0")}`,
+    queueId: makeDailyQueueId(db.settings.operationalDate, canonicalEmpId),
     date: db.settings.operationalDate,
-    employeeId: smt.employeeId,
+    employeeId: canonicalEmpId,
     smtName: smt.smtName,
     queueNumber: seq,
     queueStatus: "WAITING",
@@ -7459,18 +7470,36 @@ function mergeRemoteAndLocalDb(localDb, remoteDb) {
     if (ca !== cb) return ca - cb;
     return a.employeeId.localeCompare(b.employeeId);
   });
-  const usedNums = /* @__PURE__ */ new Set();
+  const seenNums = /* @__PURE__ */ new Set();
+  let hasQueueNumberCollision = false;
+  for (const entry of todayEntries) {
+    if (seenNums.has(entry.queueNumber)) {
+      hasQueueNumberCollision = true;
+      break;
+    }
+    seenNums.add(entry.queueNumber);
+  }
   let nextSeq = Math.max(
     localDb.nextQueueSequence,
     remoteDb.nextQueueSequence,
     todayEntries.reduce((m, q) => Math.max(m, q.queueNumber), 0) + 1,
     1
   );
-  for (const entry of todayEntries) {
-    if (usedNums.has(entry.queueNumber)) {
-      entry.queueNumber = nextSeq++;
-    }
-    usedNums.add(entry.queueNumber);
+  if (hasQueueNumberCollision) {
+    todayEntries.sort((a, b) => {
+      const ua = parseWibTimestampMs(a.updatedAt) || parseWibTimestampMs(a.createdAt);
+      const ub = parseWibTimestampMs(b.updatedAt) || parseWibTimestampMs(b.createdAt);
+      if (ua !== ub) return ua - ub;
+      const ca = parseWibTimestampMs(a.createdAt);
+      const cb = parseWibTimestampMs(b.createdAt);
+      if (ca !== cb) return ca - cb;
+      if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber;
+      return a.employeeId.localeCompare(b.employeeId);
+    });
+    todayEntries.forEach((entry, idx) => {
+      entry.queueNumber = idx + 1;
+    });
+    nextSeq = Math.max(nextSeq, todayEntries.length + 1);
   }
   merged.dailyQueue = allMergedQueue;
   merged.nextQueueSequence = nextSeq;
@@ -7564,6 +7593,12 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
         db.settings.checkInRadiusMeters = sanitizeRadiusMeters(rawDigits);
       }
     }
+    if (key === "state_version") {
+      const ver = Math.floor(Number(String(val).replace(/[^\d]/g, "")));
+      if (Number.isFinite(ver) && ver > db.stateVersion) {
+        db.stateVersion = ver;
+      }
+    }
   }
   const finalCoords = sanitizeStoreCoordinates(db.settings.storeLatitude, db.settings.storeLongitude);
   db.settings.storeLatitude = finalCoords.latitude;
@@ -7585,7 +7620,7 @@ function buildDatabaseFromTabRows(tabRows, fallbackBase) {
     if (!date || !employeeId) continue;
     parsedQueue.push({
       date,
-      queueId: queueId || `Q-${date}-${String(queueNumber).padStart(3, "0")}`,
+      queueId: queueId || `Q-${date}-${employeeId}`,
       employeeId,
       smtName: smtName || employeeId,
       queueNumber,
@@ -7725,7 +7760,7 @@ async function hydrateDatabaseFromGoogleSheet(spreadsheetIdOverride, oauthBearer
   const baseDb = createInitialDatabase(/* @__PURE__ */ new Date());
   const readTabs = [...Object.keys(SHEET_TABS), "REMINDER_AKUN", "SMT_SALES"];
   const tryBatchGet = async (token, source) => {
-    const rangesQuery = readTabs.map((t) => `ranges=${encodeURIComponent(t === "SMT_SALES" ? `${t}!A1:T500` : `${t}!A1:P500`)}`).join("&");
+    const rangesQuery = readTabs.map((t) => `ranges=${encodeURIComponent(t === "SMT_SALES" ? `${t}!A1:T1000` : `${t}!A1:P5000`)}`).join("&");
     const data = await sheetsRestRequest(
       token,
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchGet?${rangesQuery}`
@@ -8058,7 +8093,8 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
         ["last_closing_timestamp", db.settings.lastClosingTimestamp ?? ""],
         ["store_latitude", String(db.settings.storeLatitude)],
         ["store_longitude", String(db.settings.storeLongitude)],
-        ["checkin_radius_meters", String(db.settings.checkInRadiusMeters)]
+        ["checkin_radius_meters", String(db.settings.checkInRadiusMeters)],
+        ["state_version", String(db.stateVersion)]
       ]
     },
     {
@@ -8083,33 +8119,95 @@ async function syncToGoogleSheetsWithToken(db, accessToken, spreadsheetId) {
     }
   });
 }
-async function syncToGasLockService(db) {
+async function syncToGasLockService(db, attempts = 2) {
   const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
   if (!gasUrl) return;
   const parsedUrl = new URL(gasUrl);
   if (parsedUrl.protocol !== "https:") {
     throw new Error("GAS_WEBAPP_URL must use HTTPS");
   }
-  const resp = await fetchWithTimeout(
-    gasUrl,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "SYNC_SNAPSHOT",
-        secret: process.env.GAS_SHARED_SECRET ?? "",
-        allowQueueDelete: false,
-        db
-      })
-    },
-    18e3
-  );
-  if (!resp.ok) {
-    throw new Error(`GAS LockService HTTP ${resp.status}`);
+  let lastError;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const resp = await fetchWithTimeout(
+        gasUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "SYNC_SNAPSHOT",
+            secret: process.env.GAS_SHARED_SECRET ?? "",
+            allowQueueDelete: false,
+            db
+          })
+        },
+        18e3
+      );
+      if (!resp.ok) {
+        throw new Error(`GAS LockService HTTP ${resp.status}`);
+      }
+      const json2 = await resp.json().catch(() => ({}));
+      if (json2.ok === false) {
+        throw new Error(json2.error || `GAS LockService error (${json2.code || "UNKNOWN"})`);
+      }
+      return;
+    } catch (err) {
+      lastError = err;
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 450 * (i + 1)));
+      }
+    }
   }
-  const json2 = await resp.json().catch(() => ({}));
-  if (json2.ok === false) {
-    throw new Error(json2.error || `GAS LockService error (${json2.code || "UNKNOWN"})`);
+  throw lastError instanceof Error ? lastError : new Error("GAS LockService sync failed");
+}
+async function registerQueueEntryInGas(entry) {
+  const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
+  if (!gasUrl) return { supported: false, ok: false };
+  try {
+    const parsedUrl = new URL(gasUrl);
+    if (parsedUrl.protocol !== "https:") return { supported: false, ok: false };
+    const resp = await fetchWithTimeout(
+      gasUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "REGISTER_QUEUE_ENTRY",
+          secret: process.env.GAS_SHARED_SECRET ?? "",
+          entry
+        })
+      },
+      12e3
+    );
+    if (!resp.ok) return { supported: true, ok: false };
+    const json2 = await resp.json().catch(() => ({}));
+    if (json2.code === "UNKNOWN_ACTION") {
+      return { supported: false, ok: false };
+    }
+    if (!json2.ok) {
+      return { supported: true, ok: false };
+    }
+    const r = json2.entry;
+    if (Array.isArray(r) && r.length >= 8) {
+      return {
+        supported: true,
+        ok: true,
+        alreadyQueued: Boolean(json2.alreadyQueued),
+        entry: {
+          date: normalizeSheetDate(r[0]) || entry.date,
+          queueId: String(r[1] || entry.queueId),
+          employeeId: String(r[2] || entry.employeeId).toUpperCase(),
+          smtName: String(r[3] || entry.smtName),
+          queueNumber: Math.max(1, Math.round(Number(r[4]) || entry.queueNumber)),
+          queueStatus: String(r[5] || "WAITING").toUpperCase(),
+          createdAt: String(r[6] || entry.createdAt),
+          updatedAt: String(r[7] || entry.updatedAt)
+        }
+      };
+    }
+    return { supported: true, ok: true, alreadyQueued: Boolean(json2.alreadyQueued) };
+  } catch {
+    return { supported: true, ok: false };
   }
 }
 var lastRemoteRefreshMs = 0;
@@ -8174,16 +8272,22 @@ async function readEnvelope(options) {
     return env2;
   });
 }
-async function replicateExternally(db) {
+async function replicateExternally(db, strict = false) {
   const mode = getPersistenceMode();
   if (mode === "gas_lockservice") {
-    await syncToGasLockService(db).catch((err) => {
+    try {
+      await syncToGasLockService(db, strict ? 3 : 2);
+    } catch (err) {
       console.error("GAS LockService sync error:", err instanceof Error ? err.message : err);
-    });
+      if (strict) throw err;
+    }
   } else if (mode === "google_sheets") {
-    await syncToGoogleSheets(db).catch((err) => {
+    try {
+      await syncToGoogleSheets(db);
+    } catch (err) {
       console.error("Google Sheets API sync error:", err instanceof Error ? err.message : err);
-    });
+      if (strict) throw err;
+    }
   }
 }
 async function mutateEnvelope(mutator, options) {
@@ -8213,7 +8317,7 @@ async function mutateEnvelope(mutator, options) {
     if (changed || evaluated.changed) {
       await writeLocalEnvelope(envelope);
       if (!canSyncRemote || hasHydratedRemoteSuccessfully) {
-        await replicateExternally(envelope.db);
+        await replicateExternally(envelope.db, Boolean(options?.strictSync));
       }
     }
     return result;
@@ -33964,55 +34068,78 @@ function createApiHandler() {
             if (ab.length !== bb.length) return false;
             return crypto3.timingSafeEqual(ab, bb);
           };
-          const loginOut = await mutateEnvelope(async (curr) => {
-            const storedHash = curr.credentials.smtPinHashes?.[smt.employeeId];
-            const passwordValid = storedHash ? verifyPasscodeHash(rawPassword, storedHash) : safeTextEqual(rawPassword.toUpperCase(), smt.employeeId.toUpperCase());
-            if (!passwordValid) {
-              return {
-                envelope: curr,
-                changed: false,
-                result: {
-                  ok: false,
-                  status: 401,
-                  error: storedHash ? "Password tidak sesuai. Periksa kembali password yang sudah Anda ubah." : `Password awal tidak sesuai. Gunakan Employee ID Anda (${smt.employeeId}).`
-                }
-              };
-            }
-            const wib = getWibParts(/* @__PURE__ */ new Date());
-            const opDate = curr.db.settings.operationalDate;
-            const existingQueue = curr.db.dailyQueue.find(
-              (q) => q.date === opDate && q.employeeId === smt.employeeId && q.queueStatus !== "OFFLINE"
-            );
-            const accNote = accuracyMeters !== void 0 ? `\xB1${accuracyMeters}m` : "n/a";
-            const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
-            if (existingQueue) {
-              curr.db.auditLog.unshift({
+          const loginOut = await mutateEnvelope(
+            async (curr) => {
+              const storedHash = curr.credentials.smtPinHashes?.[smt.employeeId];
+              const passwordValid = storedHash ? verifyPasscodeHash(rawPassword, storedHash) : safeTextEqual(rawPassword.toUpperCase(), smt.employeeId.toUpperCase());
+              if (!passwordValid) {
+                return {
+                  envelope: curr,
+                  changed: false,
+                  result: {
+                    ok: false,
+                    status: 401,
+                    error: storedHash ? "Password tidak sesuai. Periksa kembali password yang sudah Anda ubah." : `Password awal tidak sesuai. Gunakan Employee ID Anda (${smt.employeeId}).`
+                  }
+                };
+              }
+              const wib = getWibParts(/* @__PURE__ */ new Date());
+              const opDate = curr.db.settings.operationalDate;
+              const existingQueue = curr.db.dailyQueue.find(
+                (q) => q.date === opDate && q.employeeId === smt.employeeId && q.queueStatus !== "OFFLINE"
+              );
+              const accNote = accuracyMeters !== void 0 ? `\xB1${accuracyMeters}m` : "n/a";
+              const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
+              if (existingQueue) {
+                curr.db.auditLog.unshift({
+                  id: `AUD-${Date.now()}-LGN`,
+                  timestamp: wib.isoWib,
+                  user: smt.employeeId,
+                  action: "GPS_LOGIN_CHECKIN_VERIFIED",
+                  previousValue: `Status=${existingQueue.queueStatus}`,
+                  newValue: `${smt.employeeId} login & terverifikasi di lokasi ${coordText}`
+                });
+                curr.db.stateVersion += 1;
+                return {
+                  envelope: curr,
+                  changed: true,
+                  result: {
+                    ok: true,
+                    alreadyQueued: true,
+                    distanceMeters: geo.distanceMeters,
+                    radiusMeters: geo.radiusMeters,
+                    checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). Anda sudah terdaftar di antrian (${existingQueue.queueStatus}).`,
+                    db: curr.db
+                  }
+                };
+              }
+              const mutation = registerSmtToQueue(curr.db, {
+                employeeId: smt.employeeId,
+                actor: `GPS_LOGIN:${smt.employeeId}`
+              });
+              if (!mutation.ok || !mutation.data) {
+                return {
+                  envelope: curr,
+                  changed: true,
+                  result: {
+                    ok: true,
+                    alreadyQueued: false,
+                    distanceMeters: geo.distanceMeters,
+                    radiusMeters: geo.radiusMeters,
+                    checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). ${mutation.error || "Antrian belum dapat ditambahkan."}`,
+                    db: curr.db
+                  }
+                };
+              }
+              mutation.db.auditLog.unshift({
                 id: `AUD-${Date.now()}-LGN`,
                 timestamp: wib.isoWib,
                 user: smt.employeeId,
-                action: "GPS_LOGIN_CHECKIN_VERIFIED",
-                previousValue: `Status=${existingQueue.queueStatus}`,
-                newValue: `${smt.employeeId} login & terverifikasi di lokasi ${coordText}`
+                action: "GPS_LOGIN_CHECKIN_REGISTERED",
+                previousValue: "UNREGISTERED",
+                newValue: `${smt.employeeId}#${mutation.data.queueNumber} @ ${coordText}`
               });
-              curr.db.stateVersion += 1;
-              return {
-                envelope: curr,
-                changed: true,
-                result: {
-                  ok: true,
-                  alreadyQueued: true,
-                  distanceMeters: geo.distanceMeters,
-                  radiusMeters: geo.radiusMeters,
-                  checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). Anda sudah terdaftar di antrian (${existingQueue.queueStatus}).`,
-                  db: curr.db
-                }
-              };
-            }
-            const mutation = registerSmtToQueue(curr.db, {
-              employeeId: smt.employeeId,
-              actor: `GPS_LOGIN:${smt.employeeId}`
-            });
-            if (!mutation.ok || !mutation.data) {
+              curr.db = mutation.db;
               return {
                 envelope: curr,
                 changed: true,
@@ -34021,36 +34148,24 @@ function createApiHandler() {
                   alreadyQueued: false,
                   distanceMeters: geo.distanceMeters,
                   radiusMeters: geo.radiusMeters,
-                  checkInMessage: `Login berhasil (${geo.distanceMeters} m dari toko). ${mutation.error || "Antrian belum dapat ditambahkan."}`,
+                  checkInMessage: `Login & absen GPS berhasil (${geo.distanceMeters} m). Anda otomatis masuk antrian #${mutation.data.queueNumber}.`,
                   db: curr.db
                 }
               };
-            }
-            mutation.db.auditLog.unshift({
-              id: `AUD-${Date.now()}-LGN`,
-              timestamp: wib.isoWib,
-              user: smt.employeeId,
-              action: "GPS_LOGIN_CHECKIN_REGISTERED",
-              previousValue: "UNREGISTERED",
-              newValue: `${smt.employeeId}#${mutation.data.queueNumber} @ ${coordText}`
-            });
-            curr.db = mutation.db;
-            return {
-              envelope: curr,
-              changed: true,
-              result: {
-                ok: true,
-                alreadyQueued: false,
-                distanceMeters: geo.distanceMeters,
-                radiusMeters: geo.radiusMeters,
-                checkInMessage: `Login & absen GPS berhasil (${geo.distanceMeters} m). Anda otomatis masuk antrian #${mutation.data.queueNumber}.`,
-                db: curr.db
-              }
-            };
-          });
+            },
+            { strictSync: true }
+          );
           if (!loginOut.ok) {
             sendJson(res, loginOut.status, { ok: false, error: loginOut.error });
             return;
+          }
+          if (!loginOut.alreadyQueued) {
+            const addedEntry = loginOut.db.dailyQueue.find(
+              (q) => q.date === loginOut.db.settings.operationalDate && q.employeeId === smt.employeeId && q.queueStatus !== "OFFLINE"
+            );
+            if (addedEntry && getPersistenceMode() === "gas_lockservice") {
+              await registerQueueEntryInGas(addedEntry);
+            }
           }
           const token = signAuthToken({
             role: "SMT",
@@ -34220,20 +34335,23 @@ function createApiHandler() {
           });
           return;
         }
-        const out = await mutateEnvelope(async (env2) => {
-          const mutation = startBuddySession(env2.db, {
-            employeeId,
-            actor: authUser.employeeId ?? authUser.displayName ?? "OPERATOR",
-            opId,
-            allowAdminOverride: authUser.role === "ADMIN"
-          });
-          env2.db = mutation.db;
-          return {
-            envelope: env2,
-            changed: mutation.ok && !mutation.idempotentReplay,
-            result: mutation
-          };
-        });
+        const out = await mutateEnvelope(
+          async (env2) => {
+            const mutation = startBuddySession(env2.db, {
+              employeeId,
+              actor: authUser.employeeId ?? authUser.displayName ?? "OPERATOR",
+              opId,
+              allowAdminOverride: authUser.role === "ADMIN"
+            });
+            env2.db = mutation.db;
+            return {
+              envelope: env2,
+              changed: mutation.ok && !mutation.idempotentReplay,
+              result: mutation
+            };
+          },
+          { strictSync: true }
+        );
         if (!out.ok) {
           sendJson(res, 400, {
             ok: false,
@@ -34314,38 +34432,41 @@ function createApiHandler() {
           sendJson(res, 400, { ok: false, error: "Data penyelesaian sesi tidak valid." });
           return;
         }
-        const out = await mutateEnvelope(async (env2) => {
-          const targetSession = env2.db.buddySessions.find((s) => s.sessionId === sessionId);
-          if (targetSession && authUser.role === "SMT" && authUser.employeeId !== targetSession.employeeId) {
+        const out = await mutateEnvelope(
+          async (env2) => {
+            const targetSession = env2.db.buddySessions.find((s) => s.sessionId === sessionId);
+            if (targetSession && authUser.role === "SMT" && authUser.employeeId !== targetSession.employeeId) {
+              return {
+                envelope: env2,
+                changed: false,
+                result: {
+                  ok: false,
+                  db: env2.db,
+                  code: "FORBIDDEN",
+                  error: "Anda tidak berhak menyelesaikan sesi milik SMT lain."
+                }
+              };
+            }
+            const mutation = completeBuddySession(env2.db, {
+              sessionId,
+              outcome,
+              transactionValue,
+              fproCount,
+              comserValue,
+              pendingValue,
+              pendingReason,
+              actor: authUser.employeeId ?? authUser.displayName ?? "OPERATOR",
+              opId
+            });
+            env2.db = mutation.db;
             return {
               envelope: env2,
-              changed: false,
-              result: {
-                ok: false,
-                db: env2.db,
-                code: "FORBIDDEN",
-                error: "Anda tidak berhak menyelesaikan sesi milik SMT lain."
-              }
+              changed: mutation.ok && !mutation.idempotentReplay,
+              result: mutation
             };
-          }
-          const mutation = completeBuddySession(env2.db, {
-            sessionId,
-            outcome,
-            transactionValue,
-            fproCount,
-            comserValue,
-            pendingValue,
-            pendingReason,
-            actor: authUser.employeeId ?? authUser.displayName ?? "OPERATOR",
-            opId
-          });
-          env2.db = mutation.db;
-          return {
-            envelope: env2,
-            changed: mutation.ok && !mutation.idempotentReplay,
-            result: mutation
-          };
-        });
+          },
+          { strictSync: true }
+        );
         if (!out.ok) {
           sendJson(res, out.code === "FORBIDDEN" ? 403 : 400, {
             ok: false,
@@ -34458,77 +34579,88 @@ function createApiHandler() {
           });
           return;
         }
-        const out = await mutateEnvelope(async (env2) => {
-          const wib = getWibParts(/* @__PURE__ */ new Date());
-          const opDate = env2.db.settings.operationalDate;
-          const existing = env2.db.dailyQueue.find(
-            (q) => q.date === opDate && q.employeeId === employeeId && q.queueStatus !== "OFFLINE"
-          );
-          const accNote = accuracyMeters !== void 0 ? `\xB1${accuracyMeters}m` : "n/a";
-          const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
-          if (existing) {
-            env2.db.auditLog.unshift({
-              id: `AUD-${Date.now()}`,
+        const out = await mutateEnvelope(
+          async (env2) => {
+            const wib = getWibParts(/* @__PURE__ */ new Date());
+            const opDate = env2.db.settings.operationalDate;
+            const existing = env2.db.dailyQueue.find(
+              (q) => q.date === opDate && q.employeeId === employeeId && q.queueStatus !== "OFFLINE"
+            );
+            const accNote = accuracyMeters !== void 0 ? `\xB1${accuracyMeters}m` : "n/a";
+            const coordText = `${latitude.toFixed(6)},${longitude.toFixed(6)} (${geo.distanceMeters}m/${geo.radiusMeters}m, acc=${accNote})`;
+            if (existing) {
+              env2.db.auditLog.unshift({
+                id: `AUD-${Date.now()}`,
+                timestamp: wib.isoWib,
+                user: authUser.employeeId ?? authUser.displayName ?? employeeId,
+                action: "GPS_CHECK_IN_VERIFIED",
+                previousValue: `Status=${existing.queueStatus}`,
+                newValue: `${employeeId} terverifikasi di lokasi ${coordText}`
+              });
+              env2.db.stateVersion += 1;
+              return {
+                envelope: env2,
+                changed: true,
+                result: {
+                  ok: true,
+                  alreadyQueued: true,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  message: `Absensi GPS terverifikasi (${geo.distanceMeters} m dari toko). ${smt.smtName} sudah terdaftar di antrian (${existing.queueStatus}).`,
+                  db: env2.db
+                }
+              };
+            }
+            const mutation = registerSmtToQueue(env2.db, {
+              employeeId,
+              actor: `GPS_CHECK_IN:${employeeId}`
+            });
+            if (!mutation.ok || !mutation.data) {
+              return {
+                envelope: env2,
+                changed: false,
+                result: {
+                  ok: false,
+                  alreadyQueued: false,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  message: mutation.error || "Gagal mendaftarkan SMT ke antrian.",
+                  db: env2.db
+                }
+              };
+            }
+            mutation.db.auditLog.unshift({
+              id: `AUD-${Date.now()}-GPS`,
               timestamp: wib.isoWib,
               user: authUser.employeeId ?? authUser.displayName ?? employeeId,
-              action: "GPS_CHECK_IN_VERIFIED",
-              previousValue: `Status=${existing.queueStatus}`,
-              newValue: `${employeeId} terverifikasi di lokasi ${coordText}`
+              action: "GPS_CHECK_IN_REGISTERED",
+              previousValue: "UNREGISTERED",
+              newValue: `${employeeId}#${mutation.data.queueNumber} @ ${coordText}`
             });
-            env2.db.stateVersion += 1;
+            env2.db = mutation.db;
             return {
               envelope: env2,
               changed: true,
               result: {
                 ok: true,
-                alreadyQueued: true,
-                distanceMeters: geo.distanceMeters,
-                radiusMeters: geo.radiusMeters,
-                message: `Absensi GPS terverifikasi (${geo.distanceMeters} m dari toko). ${smt.smtName} sudah terdaftar di antrian (${existing.queueStatus}).`,
-                db: env2.db
-              }
-            };
-          }
-          const mutation = registerSmtToQueue(env2.db, {
-            employeeId,
-            actor: `GPS_CHECK_IN:${employeeId}`
-          });
-          if (!mutation.ok || !mutation.data) {
-            return {
-              envelope: env2,
-              changed: false,
-              result: {
-                ok: false,
                 alreadyQueued: false,
                 distanceMeters: geo.distanceMeters,
                 radiusMeters: geo.radiusMeters,
-                message: mutation.error || "Gagal mendaftarkan SMT ke antrian.",
+                message: `Absensi GPS berhasil (${geo.distanceMeters} m dari toko)! ${smt.smtName} terdaftar ke ekor antrian #${mutation.data.queueNumber}.`,
                 db: env2.db
               }
             };
+          },
+          { strictSync: true }
+        );
+        if (out.ok && !out.alreadyQueued && getPersistenceMode() === "gas_lockservice") {
+          const addedEntry = out.db.dailyQueue.find(
+            (q) => q.date === out.db.settings.operationalDate && q.employeeId === employeeId && q.queueStatus !== "OFFLINE"
+          );
+          if (addedEntry) {
+            await registerQueueEntryInGas(addedEntry);
           }
-          mutation.db.auditLog.unshift({
-            id: `AUD-${Date.now()}-GPS`,
-            timestamp: wib.isoWib,
-            user: authUser.employeeId ?? authUser.displayName ?? employeeId,
-            action: "GPS_CHECK_IN_REGISTERED",
-            previousValue: "UNREGISTERED",
-            newValue: `${employeeId}#${mutation.data.queueNumber} @ ${coordText}`
-          });
-          env2.db = mutation.db;
-          return {
-            envelope: env2,
-            changed: true,
-            result: {
-              ok: true,
-              alreadyQueued: false,
-              distanceMeters: geo.distanceMeters,
-              radiusMeters: geo.radiusMeters,
-              message: `Absensi GPS berhasil (${geo.distanceMeters} m dari toko)! ${smt.smtName} terdaftar ke ekor antrian #${mutation.data.queueNumber}.`,
-              db: env2.db
-            }
-          };
-        });
+        }
         sendJson(res, out.ok ? 200 : 400, {
           ok: out.ok,
           alreadyQueued: out.alreadyQueued,

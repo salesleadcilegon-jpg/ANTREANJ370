@@ -895,13 +895,13 @@ export function AdminConsole({
               </div>
               <div>
                 <label htmlFor="store-radius-input" className="block text-[11px] font-medium text-[#233A2B]/75 mb-1">
-                  Radius (meter)
+                  Radius (m · min 1000 / 1 km)
                 </label>
                 <input
                   id="store-radius-input"
                   type="number"
-                  min={50}
-                  max={2000}
+                  min={1000}
+                  max={5000}
                   value={checkInRadius}
                   onChange={(e) => setCheckInRadius(e.target.value)}
                   className={`${INPUT_CLASS} w-full font-mono-tabular text-xs`}

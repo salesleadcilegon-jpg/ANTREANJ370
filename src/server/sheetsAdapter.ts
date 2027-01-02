@@ -746,19 +746,42 @@ export function mergeRemoteAndLocalDb(
       return a.employeeId.localeCompare(b.employeeId);
     });
 
-  // Only reassign duplicate numbers if two entries share the exact same queueNumber
-  const usedNums = new Set<number>();
+  // Detect concurrent duplicate queueNumber collisions for the active operational day.
+  // When no collisions exist, preserve assigned numbers as-is.
+  // When collisions occur (e.g. two instances assigned #1 independently), re-index chronologically
+  // by last turn timestamp (updatedAt, then createdAt) so FIFO order stays completely fair.
+  const seenNums = new Set<number>();
+  let hasQueueNumberCollision = false;
+  for (const entry of todayEntries) {
+    if (seenNums.has(entry.queueNumber)) {
+      hasQueueNumberCollision = true;
+      break;
+    }
+    seenNums.add(entry.queueNumber);
+  }
+
   let nextSeq = Math.max(
     localDb.nextQueueSequence,
     remoteDb.nextQueueSequence,
     todayEntries.reduce((m, q) => Math.max(m, q.queueNumber), 0) + 1,
     1,
   );
-  for (const entry of todayEntries) {
-    if (usedNums.has(entry.queueNumber)) {
-      entry.queueNumber = nextSeq++;
-    }
-    usedNums.add(entry.queueNumber);
+
+  if (hasQueueNumberCollision) {
+    todayEntries.sort((a, b) => {
+      const ua = parseWibTimestampMs(a.updatedAt) || parseWibTimestampMs(a.createdAt);
+      const ub = parseWibTimestampMs(b.updatedAt) || parseWibTimestampMs(b.createdAt);
+      if (ua !== ub) return ua - ub;
+      const ca = parseWibTimestampMs(a.createdAt);
+      const cb = parseWibTimestampMs(b.createdAt);
+      if (ca !== cb) return ca - cb;
+      if (a.queueNumber !== b.queueNumber) return a.queueNumber - b.queueNumber;
+      return a.employeeId.localeCompare(b.employeeId);
+    });
+    todayEntries.forEach((entry, idx) => {
+      entry.queueNumber = idx + 1;
+    });
+    nextSeq = Math.max(nextSeq, todayEntries.length + 1);
   }
 
   merged.dailyQueue = allMergedQueue;
@@ -871,6 +894,12 @@ export function buildDatabaseFromTabRows(
         db.settings.checkInRadiusMeters = sanitizeRadiusMeters(rawDigits);
       }
     }
+    if (key === 'state_version') {
+      const ver = Math.floor(Number(String(val).replace(/[^\d]/g, '')));
+      if (Number.isFinite(ver) && ver > db.stateVersion) {
+        db.stateVersion = ver;
+      }
+    }
   }
   // Final coordinate safety check (guards against Indonesian-locale corruption like -60.156 / 1.060.531)
   const finalCoords = sanitizeStoreCoordinates(db.settings.storeLatitude, db.settings.storeLongitude);
@@ -898,7 +927,7 @@ export function buildDatabaseFromTabRows(
     if (!date || !employeeId) continue;
     parsedQueue.push({
       date,
-      queueId: queueId || `Q-${date}-${String(queueNumber).padStart(3, '0')}`,
+      queueId: queueId || `Q-${date}-${employeeId}`,
       employeeId,
       smtName: smtName || employeeId,
       queueNumber,
@@ -1069,7 +1098,7 @@ export async function hydrateDatabaseFromGoogleSheet(
 
   const tryBatchGet = async (token: string, source: string) => {
     const rangesQuery = readTabs
-      .map((t) => `ranges=${encodeURIComponent(t === 'SMT_SALES' ? `${t}!A1:T500` : `${t}!A1:P500`)}`)
+      .map((t) => `ranges=${encodeURIComponent(t === 'SMT_SALES' ? `${t}!A1:T1000` : `${t}!A1:P5000`)}`)
       .join('&');
     const data = await sheetsRestRequest<{ valueRanges?: Array<{ range?: string; values?: string[][] }> }>(
       token,
@@ -1454,6 +1483,7 @@ async function syncToGoogleSheetsWithToken(
         ['store_latitude', String(db.settings.storeLatitude)],
         ['store_longitude', String(db.settings.storeLongitude)],
         ['checkin_radius_meters', String(db.settings.checkInRadiusMeters)],
+        ['state_version', String(db.stateVersion)],
       ],
     },
     {
@@ -1481,33 +1511,110 @@ async function syncToGoogleSheetsWithToken(
   });
 }
 
-async function syncToGasLockService(db: BuddyQueueDatabase): Promise<void> {
+async function syncToGasLockService(db: BuddyQueueDatabase, attempts = 2): Promise<void> {
   const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
   if (!gasUrl) return;
   const parsedUrl = new URL(gasUrl);
   if (parsedUrl.protocol !== 'https:') {
     throw new Error('GAS_WEBAPP_URL must use HTTPS');
   }
-  const resp = await fetchWithTimeout(
-    gasUrl,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'SYNC_SNAPSHOT',
-        secret: process.env.GAS_SHARED_SECRET ?? '',
-        allowQueueDelete: false,
-        db,
-      }),
-    },
-    18000,
-  );
-  if (!resp.ok) {
-    throw new Error(`GAS LockService HTTP ${resp.status}`);
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const resp = await fetchWithTimeout(
+        gasUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'SYNC_SNAPSHOT',
+            secret: process.env.GAS_SHARED_SECRET ?? '',
+            allowQueueDelete: false,
+            db,
+          }),
+        },
+        18000,
+      );
+      if (!resp.ok) {
+        throw new Error(`GAS LockService HTTP ${resp.status}`);
+      }
+      const json = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        code?: string;
+      };
+      if (json.ok === false) {
+        throw new Error(json.error || `GAS LockService error (${json.code || 'UNKNOWN'})`);
+      }
+      return;
+    } catch (err) {
+      lastError = err;
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 450 * (i + 1)));
+      }
+    }
   }
-  const json = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string; code?: string };
-  if (json.ok === false) {
-    throw new Error(json.error || `GAS LockService error (${json.code || 'UNKNOWN'})`);
+  throw lastError instanceof Error ? lastError : new Error('GAS LockService sync failed');
+}
+
+export async function registerQueueEntryInGas(entry: DailyQueueEntry): Promise<{
+  supported: boolean;
+  ok: boolean;
+  alreadyQueued?: boolean;
+  entry?: DailyQueueEntry;
+}> {
+  const gasUrl = process.env.GAS_WEBAPP_URL?.trim();
+  if (!gasUrl) return { supported: false, ok: false };
+  try {
+    const parsedUrl = new URL(gasUrl);
+    if (parsedUrl.protocol !== 'https:') return { supported: false, ok: false };
+    const resp = await fetchWithTimeout(
+      gasUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'REGISTER_QUEUE_ENTRY',
+          secret: process.env.GAS_SHARED_SECRET ?? '',
+          entry,
+        }),
+      },
+      12000,
+    );
+    if (!resp.ok) return { supported: true, ok: false };
+    const json = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      alreadyQueued?: boolean;
+      entry?: string[];
+    };
+    if (json.code === 'UNKNOWN_ACTION') {
+      return { supported: false, ok: false };
+    }
+    if (!json.ok) {
+      return { supported: true, ok: false };
+    }
+    const r = json.entry;
+    if (Array.isArray(r) && r.length >= 8) {
+      return {
+        supported: true,
+        ok: true,
+        alreadyQueued: Boolean(json.alreadyQueued),
+        entry: {
+          date: normalizeSheetDate(r[0]) || entry.date,
+          queueId: String(r[1] || entry.queueId),
+          employeeId: String(r[2] || entry.employeeId).toUpperCase(),
+          smtName: String(r[3] || entry.smtName),
+          queueNumber: Math.max(1, Math.round(Number(r[4]) || entry.queueNumber)),
+          queueStatus: String(r[5] || 'WAITING').toUpperCase() as DailyQueueEntry['queueStatus'],
+          createdAt: String(r[6] || entry.createdAt),
+          updatedAt: String(r[7] || entry.updatedAt),
+        },
+      };
+    }
+    return { supported: true, ok: true, alreadyQueued: Boolean(json.alreadyQueued) };
+  } catch {
+    return { supported: true, ok: false };
   }
 }
 
@@ -1613,22 +1720,28 @@ export async function readEnvelope(options?: {
   });
 }
 
-async function replicateExternally(db: BuddyQueueDatabase): Promise<void> {
+async function replicateExternally(db: BuddyQueueDatabase, strict = false): Promise<void> {
   const mode = getPersistenceMode();
   if (mode === 'gas_lockservice') {
-    await syncToGasLockService(db).catch((err) => {
+    try {
+      await syncToGasLockService(db, strict ? 3 : 2);
+    } catch (err) {
       console.error('GAS LockService sync error:', err instanceof Error ? err.message : err);
-    });
+      if (strict) throw err;
+    }
   } else if (mode === 'google_sheets') {
-    await syncToGoogleSheets(db).catch((err) => {
+    try {
+      await syncToGoogleSheets(db);
+    } catch (err) {
       console.error('Google Sheets API sync error:', err instanceof Error ? err.message : err);
-    });
+      if (strict) throw err;
+    }
   }
 }
 
 export async function mutateEnvelope<T>(
   mutator: (env: PersistedEnvelope) => Promise<{ envelope: PersistedEnvelope; result: T; changed: boolean }>,
-  options?: { skipRemoteMerge?: boolean },
+  options?: { skipRemoteMerge?: boolean; strictSync?: boolean },
 ): Promise<T> {
   return runSerialized(async () => {
     const current = await ensureLocalDataFile();
@@ -1658,7 +1771,7 @@ export async function mutateEnvelope<T>(
     if (changed || evaluated.changed) {
       await writeLocalEnvelope(envelope);
       if (!canSyncRemote || hasHydratedRemoteSuccessfully) {
-        await replicateExternally(envelope.db);
+        await replicateExternally(envelope.db, Boolean(options?.strictSync));
       }
     }
     return result;

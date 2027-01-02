@@ -814,7 +814,9 @@ export function SmtOperationPanel({
               </div>
               <p className="text-xs text-[#233A2B]/75 leading-relaxed">
                 Absensi diverifikasi otomatis saat login dalam radius{' '}
-                <span className="font-mono-tabular font-bold text-[#233A2B]">{checkInRadius} m</span>{' '}
+                <span className="font-mono-tabular font-bold text-[#233A2B]">
+                  {checkInRadius} m ({(checkInRadius / 1000).toFixed(checkInRadius % 1000 === 0 ? 0 : 1)} km)
+                </span>{' '}
                 dari koordinat{' '}
                 <span className="font-mono-tabular font-semibold text-[#233A2B]">
                   {storeLat.toFixed(4)}, {storeLng.toFixed(4)}

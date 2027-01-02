@@ -130,13 +130,23 @@ function syncSnapshotToSheets_(ss, db) {
     })
   );
 
-  overwriteSheetRows_(
-    ss.getSheetByName('DAILY_QUEUE'),
-    SHEETS_SCHEMA.DAILY_QUEUE,
-    (db.dailyQueue || []).map(function (q) {
-      return [q.date, q.queueId, q.employeeId, q.smtName, q.queueNumber, q.queueStatus, q.createdAt, q.updatedAt];
-    })
-  );
+  var qSheet = ss.getSheetByName('DAILY_QUEUE');
+  var qMap = {};
+  if (qSheet && qSheet.getLastRow() > 1) {
+    qSheet.getRange(2, 1, qSheet.getLastRow() - 1, SHEETS_SCHEMA.DAILY_QUEUE.length).getValues().forEach(function (r) {
+      var d = String(r[0] || '').trim().slice(0, 10);
+      var eid = String(r[2] || '').trim().toUpperCase();
+      if (d && eid) qMap[d + '::' + eid] = r;
+    });
+  }
+  (db.dailyQueue || []).forEach(function (q) {
+    var d = String(q.date || '').trim().slice(0, 10);
+    var eid = String(q.employeeId || '').trim().toUpperCase();
+    if (!d || !eid) return;
+    qMap[d + '::' + eid] = [d, q.queueId || ('Q-' + d + '-' + eid), eid, q.smtName, q.queueNumber, q.queueStatus, q.createdAt, q.updatedAt];
+  });
+  var mergedQueue = Object.keys(qMap).map(function (k) { return qMap[k]; });
+  overwriteSheetRows_(qSheet, SHEETS_SCHEMA.DAILY_QUEUE, mergedQueue);
 
   overwriteSheetRows_(
     ss.getSheetByName('BUDDY_SESSIONS'),
@@ -172,10 +182,14 @@ function syncSnapshotToSheets_(ss, db) {
 }
 
 function overwriteSheetRows_(sheet, headers, rows) {
-  sheet.clearContents();
   var allRows = [headers].concat(rows);
+  var prevLastRow = sheet.getLastRow();
+  var prevLastCol = Math.max(headers.length, sheet.getLastColumn());
   if (allRows.length > 0) {
     sheet.getRange(1, 1, allRows.length, headers.length).setValues(allRows);
+    if (prevLastRow > allRows.length) {
+      sheet.getRange(allRows.length + 1, 1, prevLastRow - allRows.length, prevLastCol).clearContent();
+    }
   }
 }
 

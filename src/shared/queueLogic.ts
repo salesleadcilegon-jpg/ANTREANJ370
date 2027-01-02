@@ -20,6 +20,15 @@ import { buildStationAnnouncementText } from '../utils/voiceText';
 import { getWibParts, parseClosingMinutes } from '../utils/wibTime';
 
 export const ROTATION_ORDER: StandbySlotCode[] = ['L1-A', 'L1-B', 'L2-A'];
+export const MAX_DAILY_SMT_CAPACITY = 40;
+
+export function makeDailyQueueId(date: string, employeeId: string): string {
+  const cleanEmp = String(employeeId ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  return `Q-${date}-${cleanEmp || 'SMT'}`;
+}
 
 export const DEFAULT_STANDBY_SLOTS: StandbySlotConfig[] = [
   {
@@ -73,9 +82,9 @@ export function createInitialDatabase(
 
   const dailyQueue: DailyQueueEntry[] = seedQueue
     ? activeSmts.map((smt, idx) => ({
-        queueId: `Q-${wib.date}-${String(idx + 1).padStart(3, '0')}`,
+        queueId: makeDailyQueueId(wib.date, smt.employeeId),
         date: wib.date,
-        employeeId: smt.employeeId,
+        employeeId: smt.employeeId.trim().toUpperCase(),
         smtName: smt.smtName,
         queueNumber: idx + 1,
         queueStatus: 'WAITING',
@@ -737,14 +746,15 @@ export function completeBuddySession(
     }
     const newSeq = db.nextQueueSequence++;
     if (existingQueueRow) {
+      existingQueueRow.queueId = makeDailyQueueId(db.settings.operationalDate, session.employeeId);
       existingQueueRow.queueNumber = newSeq;
       existingQueueRow.queueStatus = 'WAITING';
       existingQueueRow.updatedAt = wib.isoWib;
     } else {
       db.dailyQueue.push({
-        queueId: `Q-${db.settings.operationalDate}-${String(newSeq).padStart(3, '0')}`,
+        queueId: makeDailyQueueId(db.settings.operationalDate, session.employeeId),
         date: db.settings.operationalDate,
-        employeeId: session.employeeId,
+        employeeId: session.employeeId.trim().toUpperCase(),
         smtName: session.smtName,
         queueNumber: newSeq,
         queueStatus: 'WAITING',
@@ -950,13 +960,20 @@ export function registerSmtToQueue(
     return { ok: false, db, code: 'STORE_CLOSING', error: 'Tidak dapat menambah antrian saat status operasional CLOSING/CLOSED.' };
   }
 
-  const smt = db.smtMaster.find((s) => s.employeeId === params.employeeId && s.activeStatus === 'ACTIVE');
+  const normalizedEmpId = params.employeeId.trim().toUpperCase();
+  const smt = db.smtMaster.find(
+    (s) => s.employeeId.trim().toUpperCase() === normalizedEmpId && s.activeStatus === 'ACTIVE',
+  );
   if (!smt) {
     return { ok: false, db, code: 'SMT_NOT_FOUND', error: 'SMT aktif tidak ditemukan di SMT_MASTER.' };
   }
 
+  const canonicalEmpId = smt.employeeId.trim().toUpperCase();
   const alreadyQueued = db.dailyQueue.find(
-    (q) => q.date === db.settings.operationalDate && q.employeeId === smt.employeeId && q.queueStatus !== 'OFFLINE',
+    (q) =>
+      q.date === db.settings.operationalDate &&
+      q.employeeId.trim().toUpperCase() === canonicalEmpId &&
+      q.queueStatus !== 'OFFLINE',
   );
   if (alreadyQueued) {
     return { ok: false, db, code: 'DUPLICATE_QUEUE', error: `${smt.smtName} sudah terdaftar di antrian hari ini.` };
@@ -970,9 +987,9 @@ export function registerSmtToQueue(
   }
   const seq = db.nextQueueSequence++;
   const entry: DailyQueueEntry = {
-    queueId: `Q-${db.settings.operationalDate}-${String(seq).padStart(3, '0')}`,
+    queueId: makeDailyQueueId(db.settings.operationalDate, canonicalEmpId),
     date: db.settings.operationalDate,
-    employeeId: smt.employeeId,
+    employeeId: canonicalEmpId,
     smtName: smt.smtName,
     queueNumber: seq,
     queueStatus: 'WAITING',

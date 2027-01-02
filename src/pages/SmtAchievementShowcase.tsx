@@ -41,6 +41,18 @@ const CHART_TOOLTIP_STYLE = {
   padding: '8px 12px',
 };
 
+function formatIdrCompact(value: number): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  if (abs >= 1_000_000_000) {
+    return `${sign}Rp ${(abs / 1_000_000_000).toFixed(2).replace('.', ',')} M`;
+  }
+  if (abs >= 1_000_000) {
+    return `${sign}Rp ${(abs / 1_000_000).toFixed(1).replace('.', ',')} Jt`;
+  }
+  return formatIdr(value);
+}
+
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
@@ -144,19 +156,19 @@ export function SmtAchievementShowcase({
       : profile.comparisonBarData;
 
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 py-5 space-y-5">
-      {/* Slim Top Control Bar — strictly outside content cards so controls never overlap */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-4 border-b border-[#233A2B]/15">
+    <div className="max-w-[1440px] mx-auto px-3 sm:px-5 py-3 lg:h-[100dvh] lg:overflow-hidden flex flex-col gap-2.5">
+      {/* Compact Single-Row Header & Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2 border-b border-[#233A2B]/15 shrink-0">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#233A2B]/70">
-            <span className="font-semibold text-[#FF3B1A]">Detail Capaian SMT</span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#233A2B]/70 leading-tight">
+            <span className="font-bold text-[#FF3B1A]">Detail Capaian SMT</span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono-tabular">
+            <span className="font-mono-tabular font-semibold">
               {currentIndex + 1} / {profiles.length}
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              Periode {profile.windowStartDate} s/d {profile.windowEndDate}
+              {profile.windowStartDate} s/d {profile.windowEndDate}
             </span>
             {profile.updatedDate && (
               <>
@@ -165,12 +177,12 @@ export function SmtAchievementShowcase({
               </>
             )}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-display font-bold text-[#233A2B] tracking-tight truncate mt-0.5">
+          <h1 className="text-xl sm:text-2xl font-display font-bold text-[#233A2B] tracking-tight truncate leading-tight">
             {profile.smtName}
           </h1>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <label htmlFor="spotlight-smt-select" className="sr-only">
             Pilih SMT
           </label>
@@ -181,7 +193,7 @@ export function SmtAchievementShowcase({
               const targetIdx = profiles.findIndex((p) => p.employeeId === e.target.value);
               if (targetIdx >= 0) goToIndex(targetIdx);
             }}
-            className="h-9 w-full sm:w-auto sm:max-w-[220px] px-3 rounded-lg bg-[#F6EEE0] border border-[#233A2B]/20 text-xs font-semibold text-[#233A2B] focus:outline-none focus:border-[#FF3B1A] cursor-pointer"
+            className="h-8 flex-1 sm:flex-none sm:max-w-[210px] px-2.5 rounded-lg bg-[#F6EEE0] border border-[#233A2B]/20 text-[11px] font-semibold text-[#233A2B] focus:outline-none focus:border-[#FF3B1A] cursor-pointer"
           >
             {profiles.map((p) => (
               <option key={p.employeeId} value={p.employeeId}>
@@ -190,45 +202,43 @@ export function SmtAchievementShowcase({
             ))}
           </select>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => goToIndex(currentIndex - 1)}
-              aria-label="SMT Sebelumnya"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg bg-[#F6EEE0] border border-[#233A2B]/20 text-[#233A2B] hover:border-[#FF3B1A] cursor-pointer shrink-0 transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
+          <button
+            type="button"
+            onClick={() => goToIndex(currentIndex - 1)}
+            aria-label="SMT Sebelumnya"
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-[#F6EEE0] border border-[#233A2B]/20 text-[#233A2B] hover:border-[#FF3B1A] cursor-pointer shrink-0 transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
 
-            <button
-              type="button"
-              onClick={() => setPaused((v) => !v)}
-              aria-label={paused ? 'Lanjutkan rotasi otomatis' : 'Jeda rotasi otomatis'}
-              className={`h-9 flex-1 sm:flex-none px-3.5 inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors ${
-                paused
-                  ? 'bg-[#FF3B1A] text-white'
-                  : 'bg-[#233A2B] text-[#EADBBF] hover:bg-[#2E4B38]'
-              }`}
-            >
-              {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-              <span className="font-mono-tabular">{formatCountdown(remainingSeconds)}</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => setPaused((v) => !v)}
+            aria-label={paused ? 'Lanjutkan rotasi otomatis' : 'Jeda rotasi otomatis'}
+            className={`h-8 px-2.5 inline-flex items-center justify-center gap-1 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors ${
+              paused
+                ? 'bg-[#FF3B1A] text-white'
+                : 'bg-[#233A2B] text-[#EADBBF] hover:bg-[#2E4B38]'
+            }`}
+          >
+            {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+            <span className="font-mono-tabular">{formatCountdown(remainingSeconds)}</span>
+          </button>
 
-            <button
-              type="button"
-              onClick={() => goToIndex(currentIndex + 1)}
-              aria-label="SMT Berikutnya"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg bg-[#F6EEE0] border border-[#233A2B]/20 text-[#233A2B] hover:border-[#FF3B1A] cursor-pointer shrink-0 transition-colors"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => goToIndex(currentIndex + 1)}
+            aria-label="SMT Berikutnya"
+            className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-[#F6EEE0] border border-[#233A2B]/20 text-[#233A2B] hover:border-[#FF3B1A] cursor-pointer shrink-0 transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
-      {/* 90-second linear countdown bar */}
+      {/* Slim 90-second linear countdown bar */}
       <div
-        className="h-1 w-full bg-[#233A2B]/12 overflow-hidden rounded-full"
+        className="h-1 w-full bg-[#233A2B]/12 overflow-hidden rounded-full shrink-0"
         aria-label={`Sisa waktu tampilan ${remainingSeconds} detik`}
       >
         <div
@@ -237,11 +247,11 @@ export function SmtAchievementShowcase({
         />
       </div>
 
-      {/* Main Balanced 12-Column Stage */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* LEFT COLUMN: Editorial Profile Photo + Core MTD Summary */}
-        <section className="lg:col-span-4 rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 overflow-hidden flex flex-col">
-          <div className="relative aspect-[4/5] lg:aspect-auto lg:flex-1 lg:min-h-[380px] bg-[#16261B] overflow-hidden">
+      {/* Locked Single-Screen 12-Column Stage */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:flex-1 lg:min-h-0 items-stretch">
+        {/* LEFT COLUMN: Editorial Portrait + 2x2 MTD Figures */}
+        <section className="lg:col-span-3 rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 overflow-hidden flex flex-col min-h-0">
+          <div className="relative aspect-[4/5] lg:aspect-auto lg:flex-1 lg:min-h-0 bg-[#16261B] overflow-hidden">
             {showPhoto ? (
               <img
                 key={profile.employeeId}
@@ -254,11 +264,11 @@ export function SmtAchievementShowcase({
                 className="w-full h-full object-cover object-top"
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#233A2B] to-[#132118] text-[#EADBBF] p-6">
-                <span className="text-6xl font-display font-bold tracking-tight">
+              <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#233A2B] to-[#132118] text-[#EADBBF] p-4">
+                <span className="text-5xl font-display font-bold tracking-tight">
                   {getInitials(profile.smtName)}
                 </span>
-                <span className="mt-2 text-xs text-[#EADBBF]/70">{profile.employeeId}</span>
+                <span className="mt-1.5 text-xs text-[#EADBBF]/70">{profile.employeeId}</span>
               </div>
             )}
 
@@ -270,66 +280,65 @@ export function SmtAchievementShowcase({
               }}
             />
 
-            <div className="absolute bottom-0 inset-x-0 p-5 text-[#EADBBF]">
-              <div className="text-xs font-mono-tabular text-[#EADBBF]/85">
+            <div className="absolute bottom-0 inset-x-0 p-3.5 text-[#EADBBF]">
+              <div className="text-[10px] font-mono-tabular text-[#EADBBF]/85 truncate">
                 {profile.employeeId} · {profile.role} · {profile.category}
               </div>
-              <h2 className="mt-1 text-2xl font-display font-bold leading-tight text-white">
+              <h2 className="mt-0.5 text-lg font-display font-bold leading-tight text-white line-clamp-2">
                 {profile.smtName}
               </h2>
-              <div className="mt-1 text-xs text-[#EADBBF]/80">{profile.specialty}</div>
+              <div className="text-[11px] text-[#EADBBF]/80 truncate">{profile.specialty}</div>
             </div>
           </div>
 
-          {/* Flat hairline-separated MTD figures below photo */}
-          <div className="grid grid-cols-2 divide-x divide-y divide-[#233A2B]/12 border-t border-[#233A2B]/12 text-left">
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Target MTD</div>
-              <div className="mt-0.5 text-sm sm:text-base font-mono-tabular font-bold text-[#233A2B] truncate">
-                {formatIdr(profile.targetMtd)}
+          <div className="grid grid-cols-2 divide-x divide-y divide-[#233A2B]/12 border-t border-[#233A2B]/12 text-left shrink-0">
+            <div className="px-2.5 py-2" title={formatIdr(profile.targetMtd)}>
+              <div className="text-[10px] text-[#233A2B]/65">Target MTD</div>
+              <div className="text-[12px] xl:text-[13px] font-mono-tabular font-bold text-[#233A2B] whitespace-nowrap">
+                {formatIdrCompact(profile.targetMtd)}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Aktual MTD</div>
-              <div className="mt-0.5 text-sm sm:text-base font-mono-tabular font-bold text-[#233A2B] truncate">
-                {formatIdr(profile.actualMtd)}
+            <div className="px-2.5 py-2" title={formatIdr(profile.actualMtd)}>
+              <div className="text-[10px] text-[#233A2B]/65">Aktual MTD</div>
+              <div className="text-[12px] xl:text-[13px] font-mono-tabular font-bold text-[#233A2B] whitespace-nowrap">
+                {formatIdrCompact(profile.actualMtd)}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Gap MTD</div>
+            <div className="px-2.5 py-2" title={`${profile.gapMtd >= 0 ? '+' : ''}${formatIdr(profile.gapMtd)}`}>
+              <div className="text-[10px] text-[#233A2B]/65">Gap MTD</div>
               <div
-                className={`mt-0.5 text-sm sm:text-base font-mono-tabular font-bold truncate ${
+                className={`text-[12px] xl:text-[13px] font-mono-tabular font-bold whitespace-nowrap ${
                   profile.gapMtd >= 0 ? 'text-[#1E7E4E]' : 'text-[#B8250D]'
                 }`}
               >
                 {profile.gapMtd >= 0 ? '+' : ''}
-                {formatIdr(profile.gapMtd)}
+                {formatIdrCompact(profile.gapMtd)}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Pencapaian</div>
-              <div className="mt-0.5 text-sm sm:text-base font-mono-tabular font-bold text-[#FF3B1A]">
+            <div className="px-2.5 py-2">
+              <div className="text-[10px] text-[#233A2B]/65">Pencapaian</div>
+              <div className="text-[12px] xl:text-[13px] font-mono-tabular font-bold text-[#FF3B1A] whitespace-nowrap">
                 {profile.achievementPercent}%
               </div>
             </div>
           </div>
         </section>
 
-        {/* RIGHT COLUMN: Interactive Charts, Weekly Metrics, Insights & Action Plan */}
-        <div className="lg:col-span-8 flex flex-col gap-5 min-w-0">
-          {/* Interactive Doughnut & Bar Charts Row */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* RIGHT COLUMN: Charts + KPI Strip + Insights & Action Plan — all visible simultaneously */}
+        <div className="lg:col-span-9 flex flex-col gap-3 min-w-0 lg:min-h-0">
+          {/* Interactive Charts Row */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 lg:flex-[1.15] lg:min-h-0">
             {/* Interactive Doughnut Chart */}
-            <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 p-5 flex flex-col">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-sm font-bold text-[#233A2B] whitespace-nowrap">
+            <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 p-3.5 flex flex-col min-h-[250px] lg:min-h-0">
+              <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
+                <h3 className="text-xs font-bold text-[#233A2B] whitespace-nowrap">
                   Grafik Proporsi
                 </h3>
                 <div className="inline-flex p-0.5 rounded-lg bg-[#EADBBF] border border-[#233A2B]/12 shrink-0">
                   <button
                     type="button"
                     onClick={() => setDoughnutMode('mtd')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                       doughnutMode === 'mtd'
                         ? 'bg-[#233A2B] text-[#EADBBF]'
                         : 'text-[#233A2B]/75 hover:text-[#233A2B]'
@@ -340,7 +349,7 @@ export function SmtAchievementShowcase({
                   <button
                     type="button"
                     onClick={() => setDoughnutMode('outcome')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                       doughnutMode === 'outcome'
                         ? 'bg-[#233A2B] text-[#EADBBF]'
                         : 'text-[#233A2B]/75 hover:text-[#233A2B]'
@@ -351,7 +360,7 @@ export function SmtAchievementShowcase({
                 </div>
               </div>
 
-              <div className="relative h-[220px] w-full">
+              <div className="relative flex-1 min-h-[165px] lg:min-h-0 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -360,8 +369,8 @@ export function SmtAchievementShowcase({
                       nameKey="name"
                       cx="50%"
                       cy="50%"
-                      innerRadius={62}
-                      outerRadius={88}
+                      innerRadius="64%"
+                      outerRadius="86%"
                       paddingAngle={activeDoughnutData.length > 1 ? 3 : 0}
                       stroke="none"
                       isAnimationActive={false}
@@ -382,22 +391,22 @@ export function SmtAchievementShowcase({
                   </PieChart>
                 </ResponsiveContainer>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-2xl font-mono-tabular font-extrabold text-[#233A2B]">
+                  <span className="text-[16px] xl:text-[22px] font-mono-tabular font-extrabold text-[#233A2B] leading-none">
                     {doughnutMode === 'mtd'
                       ? `${profile.achievementPercent}%`
                       : `${profile.crPercent}%`}
                   </span>
-                  <span className="text-[11px] text-[#233A2B]/65">
+                  <span className="mt-0.5 text-[10px] text-[#233A2B]/65">
                     {doughnutMode === 'mtd' ? 'Capaian MTD' : 'CR Closing'}
                   </span>
                 </div>
               </div>
 
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-[#233A2B]/80">
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] text-[#233A2B]/80 shrink-0">
                 {activeDoughnutData.map((d) => (
-                  <div key={d.name} className="inline-flex items-center gap-1.5">
+                  <div key={d.name} className="inline-flex items-center gap-1">
                     <span
-                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      className="w-2 h-2 rounded-sm shrink-0"
                       style={{ backgroundColor: d.color }}
                       aria-hidden="true"
                     />
@@ -410,16 +419,16 @@ export function SmtAchievementShowcase({
             </section>
 
             {/* Interactive Statistic Bar Chart */}
-            <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 p-5 flex flex-col">
-              <div className="flex items-center justify-between gap-2 mb-3">
-                <h3 className="text-sm font-bold text-[#233A2B] whitespace-nowrap">
+            <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 p-3.5 flex flex-col min-h-[250px] lg:min-h-0">
+              <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
+                <h3 className="text-xs font-bold text-[#233A2B] whitespace-nowrap">
                   Statistik Nilai (Jt Rp)
                 </h3>
                 <div className="inline-flex p-0.5 rounded-lg bg-[#EADBBF] border border-[#233A2B]/12 shrink-0">
                   <button
                     type="button"
                     onClick={() => setBarMode('compare')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
                       barMode === 'compare'
                         ? 'bg-[#233A2B] text-[#EADBBF]'
                         : 'text-[#233A2B]/75 hover:text-[#233A2B]'
@@ -431,7 +440,7 @@ export function SmtAchievementShowcase({
                     type="button"
                     disabled={profile.deptBarData.length === 0}
                     onClick={() => setBarMode('dept')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
                       barMode === 'dept'
                         ? 'bg-[#233A2B] text-[#EADBBF]'
                         : 'text-[#233A2B]/75 hover:text-[#233A2B]'
@@ -442,22 +451,22 @@ export function SmtAchievementShowcase({
                 </div>
               </div>
 
-              <div className="h-[220px] w-full">
+              <div className="flex-1 min-h-[165px] lg:min-h-0 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={activeBarData}
-                    margin={{ top: 10, right: 8, left: -12, bottom: 4 }}
+                    margin={{ top: 8, right: 6, left: -14, bottom: 2 }}
                   >
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(35,58,43,0.12)" vertical={false} />
                     <XAxis
                       dataKey="label"
                       interval={0}
-                      tick={{ fontSize: 11, fill: '#233A2B' }}
+                      tick={{ fontSize: 10, fill: '#233A2B' }}
                       axisLine={{ stroke: 'rgba(35,58,43,0.2)' }}
                       tickLine={false}
                     />
                     <YAxis
-                      tick={{ fontSize: 11, fill: '#233A2B' }}
+                      tick={{ fontSize: 10, fill: '#233A2B' }}
                       axisLine={false}
                       tickLine={false}
                       tickFormatter={(v) => `${v}Jt`}
@@ -473,8 +482,8 @@ export function SmtAchievementShowcase({
                     />
                     <Bar
                       dataKey="value"
-                      radius={[6, 6, 0, 0]}
-                      maxBarSize={48}
+                      radius={[5, 5, 0, 0]}
+                      maxBarSize={42}
                       isAnimationActive={false}
                     >
                       {activeBarData.map((entry) => (
@@ -485,65 +494,65 @@ export function SmtAchievementShowcase({
                 </ResponsiveContainer>
               </div>
 
-              <div className="mt-2 text-center text-[11px] text-[#233A2B]/65">
+              <div className="mt-1 text-center text-[10px] text-[#233A2B]/65 shrink-0 truncate">
                 {barMode === 'dept' && profile.deptBarData.length > 0
-                  ? 'Breakdown kontribusi kategori produk dari SMT_SALES (kolom Q–T).'
-                  : 'Perbandingan Target MTD, Aktual MTD, Closing Buddy, dan Pending 7 hari.'}
+                  ? 'Kontribusi kategori produk SMT_SALES (kolom Q–T).'
+                  : 'Target MTD, Aktual MTD, Buddy & Pending (7 hari).'}
               </div>
             </section>
           </div>
 
-          {/* Flat Weekly Performance Metric Strip */}
-          <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#233A2B]/12">
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Total Buddy 7 Hari</div>
-              <div className="mt-1 text-xl font-mono-tabular font-bold text-[#233A2B]">
+          {/* Flat Compact Weekly Performance Metric Strip */}
+          <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#233A2B]/12 shrink-0">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] text-[#233A2B]/65">Total Buddy 7 Hari</div>
+              <div className="text-lg font-mono-tabular font-bold text-[#233A2B] leading-tight">
                 {profile.totalBuddy}
               </div>
-              <div className="text-[11px] text-[#233A2B]/60">
+              <div className="text-[10px] text-[#233A2B]/60 truncate">
                 {profile.successCount} deal · {profile.failCount} pending
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Nilai Berhasil 7 Hari</div>
-              <div className="mt-1 text-lg font-mono-tabular font-bold text-[#1E7E4E] truncate">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] text-[#233A2B]/65">Nilai Berhasil 7 Hari</div>
+              <div className="text-base font-mono-tabular font-bold text-[#1E7E4E] truncate leading-tight">
                 {formatIdr(profile.successSalesValue)}
               </div>
-              <div className="text-[11px] text-[#233A2B]/60">
-                Durasi rata-rata {formatDurationSeconds(profile.avgDurationSeconds)}
+              <div className="text-[10px] text-[#233A2B]/60 truncate">
+                Avg {formatDurationSeconds(profile.avgDurationSeconds)}
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Nilai Pending 7 Hari</div>
-              <div className="mt-1 text-lg font-mono-tabular font-bold text-[#B8250D] truncate">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] text-[#233A2B]/65">Nilai Pending 7 Hari</div>
+              <div className="text-base font-mono-tabular font-bold text-[#B8250D] truncate leading-tight">
                 {formatIdr(profile.failedPendingValue)}
               </div>
-              <div className="text-[11px] text-[#233A2B]/60">
+              <div className="text-[10px] text-[#233A2B]/60 truncate">
                 CR Closing {profile.crPercent}%
               </div>
             </div>
-            <div className="p-4">
-              <div className="text-[11px] text-[#233A2B]/65">Fpro &amp; Comser</div>
-              <div className="mt-1 text-lg font-mono-tabular font-bold text-[#233A2B] truncate">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[10px] text-[#233A2B]/65">Fpro &amp; Comser</div>
+              <div className="text-base font-mono-tabular font-bold text-[#233A2B] truncate leading-tight">
                 {profile.totalFpro} Fpro
               </div>
-              <div className="text-[11px] font-mono-tabular text-[#233A2B]/65 truncate">
+              <div className="text-[10px] font-mono-tabular text-[#233A2B]/65 truncate">
                 Comser {formatIdr(profile.totalComser)}
               </div>
             </div>
           </section>
 
-          {/* Insight & Action Plan Mingguan */}
-          <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 p-5 grid grid-cols-1 md:grid-cols-2 gap-6 flex-1">
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#233A2B]">
-                <TrendingUp className="w-4 h-4 text-[#FF3B1A] shrink-0" />
+          {/* Compact Insight & Action Plan Mingguan */}
+          <section className="rounded-2xl bg-[#F6EEE0] border border-[#233A2B]/15 p-3.5 grid grid-cols-1 md:grid-cols-2 gap-4 lg:flex-[0.95] lg:min-h-0 overflow-hidden">
+            <div className="space-y-2 min-h-0 flex flex-col">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#233A2B] shrink-0">
+                <TrendingUp className="w-3.5 h-3.5 text-[#FF3B1A] shrink-0" />
                 <h3>Insight Mingguan</h3>
               </div>
-              <ul className="space-y-2.5 text-sm text-[#233A2B]/85 leading-relaxed">
+              <ul className="space-y-2 text-[11.5px] text-[#233A2B]/85 leading-snug overflow-y-auto pr-1">
                 {profile.weeklyInsights.map((insight, idx) => (
-                  <li key={idx} className="flex gap-2.5">
-                    <span className="font-mono-tabular text-xs font-bold text-[#FF3B1A] pt-0.5 shrink-0">
+                  <li key={idx} className="flex gap-2">
+                    <span className="font-mono-tabular text-[11px] font-bold text-[#FF3B1A] shrink-0">
                       0{idx + 1}
                     </span>
                     <span>{insight}</span>
@@ -552,18 +561,20 @@ export function SmtAchievementShowcase({
               </ul>
             </div>
 
-            <div className="space-y-3 md:border-l md:border-[#233A2B]/12 md:pl-6">
-              <div className="flex items-center gap-2 text-sm font-bold text-[#233A2B]">
-                <Target className="w-4 h-4 text-[#1E7E4E] shrink-0" />
+            <div className="space-y-2 md:border-l md:border-[#233A2B]/12 md:pl-4 min-h-0 flex flex-col">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#233A2B] shrink-0">
+                <Target className="w-3.5 h-3.5 text-[#1E7E4E] shrink-0" />
                 <h3>Action Plan Minggu Ini</h3>
               </div>
-              <div className="space-y-3">
+              <div className="space-y-2 overflow-y-auto pr-1">
                 {profile.actionPlans.map((plan, idx) => (
                   <div key={idx} className="space-y-0.5">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                      <span className="text-sm font-bold text-[#233A2B]">{plan.title}</span>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                      <span className="text-[11.5px] font-bold text-[#233A2B] leading-tight">
+                        {plan.title}
+                      </span>
                       <span
-                        className={`text-[11px] font-semibold whitespace-nowrap ${
+                        className={`text-[10px] font-semibold whitespace-nowrap ${
                           plan.priority === 'Tinggi'
                             ? 'text-[#B8250D]'
                             : plan.priority === 'Pertahankan'
@@ -571,10 +582,10 @@ export function SmtAchievementShowcase({
                               : 'text-[#6F4804]'
                         }`}
                       >
-                        Prioritas {plan.priority}
+                        {plan.priority}
                       </span>
                     </div>
-                    <p className="text-xs text-[#233A2B]/78 leading-relaxed">{plan.detail}</p>
+                    <p className="text-[11px] text-[#233A2B]/78 leading-snug">{plan.detail}</p>
                   </div>
                 ))}
               </div>

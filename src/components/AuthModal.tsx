@@ -384,7 +384,7 @@ export function AuthModal({
                     Langkah 1 · Absensi Lokasi GPS (Wajib)
                   </div>
                   <p className="text-[11px] text-[#233A2B]/75 mt-0.5 leading-snug">
-                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m</strong> ·{' '}
+                    {storeName} · radius <strong className="font-mono-tabular">{checkInRadius} m ({(checkInRadius / 1000).toFixed(checkInRadius % 1000 === 0 ? 0 : 1)} km)</strong> ·{' '}
                     <span className="font-mono-tabular">{storeLat.toFixed(4)}, {storeLng.toFixed(4)}</span>. Login berhasil otomatis memasukkan Anda ke antrian hari ini.
                   </p>
                 </div>

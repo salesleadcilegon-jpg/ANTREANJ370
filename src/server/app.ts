@@ -51,6 +51,7 @@ import {
   pullSmtMasterFromGoogleSheet,
   pushSnapshotWithOAuthToken,
   readEnvelope,
+  registerQueueEntryInGas,
 } from './sheetsAdapter';
 import { attachRealtimeClient, broadcastSnapshotUpdate } from './realtimeHub';
 import { synthesizeVoiceStudioAnnouncement } from './ttsStudio';
@@ -534,23 +535,37 @@ export function createApiHandler(): ApiRequestHandler {
             });
             curr.db = mutation.db;
 
-            return {
-              envelope: curr,
-              changed: true,
-              result: {
-                ok: true,
-                alreadyQueued: false,
-                distanceMeters: geo.distanceMeters,
-                radiusMeters: geo.radiusMeters,
-                checkInMessage: `Login & absen GPS berhasil (${geo.distanceMeters} m). Anda otomatis masuk antrian #${mutation.data.queueNumber}.`,
-                db: curr.db,
-              },
-            };
-          });
+              return {
+                envelope: curr,
+                changed: true,
+                result: {
+                  ok: true,
+                  alreadyQueued: false,
+                  distanceMeters: geo.distanceMeters,
+                  radiusMeters: geo.radiusMeters,
+                  checkInMessage: `Login & absen GPS berhasil (${geo.distanceMeters} m). Anda otomatis masuk antrian #${mutation.data.queueNumber}.`,
+                  db: curr.db,
+                },
+              };
+            },
+            { strictSync: true },
+          );
 
           if (!loginOut.ok) {
             sendJson(res, loginOut.status, { ok: false, error: loginOut.error });
             return;
+          }
+
+          if (!loginOut.alreadyQueued) {
+            const addedEntry = loginOut.db.dailyQueue.find(
+              (q) =>
+                q.date === loginOut.db.settings.operationalDate &&
+                q.employeeId === smt.employeeId &&
+                q.queueStatus !== 'OFFLINE',
+            );
+            if (addedEntry && getPersistenceMode() === 'gas_lockservice') {
+              await registerQueueEntryInGas(addedEntry);
+            }
           }
 
           const token = signAuthToken({
@@ -776,12 +791,14 @@ export function createApiHandler(): ApiRequestHandler {
             allowAdminOverride: authUser.role === 'ADMIN',
           });
           env.db = mutation.db;
-          return {
-            envelope: env,
-            changed: mutation.ok && !mutation.idempotentReplay,
-            result: mutation,
-          };
-        });
+            return {
+              envelope: env,
+              changed: mutation.ok && !mutation.idempotentReplay,
+              result: mutation,
+            };
+          },
+          { strictSync: true },
+        );
 
         if (!out.ok) {
           sendJson(res, 400, {
@@ -907,12 +924,14 @@ export function createApiHandler(): ApiRequestHandler {
             opId,
           });
           env.db = mutation.db;
-          return {
-            envelope: env,
-            changed: mutation.ok && !mutation.idempotentReplay,
-            result: mutation,
-          };
-        });
+            return {
+              envelope: env,
+              changed: mutation.ok && !mutation.idempotentReplay,
+              result: mutation,
+            };
+          },
+          { strictSync: true },
+        );
 
         if (!out.ok) {
           sendJson(res, out.code === 'FORBIDDEN' ? 403 : 400, {
@@ -1123,19 +1142,33 @@ export function createApiHandler(): ApiRequestHandler {
             newValue: `${employeeId}#${mutation.data.queueNumber} @ ${coordText}`,
           });
           env.db = mutation.db;
-          return {
-            envelope: env,
-            changed: true,
-            result: {
-              ok: true,
-              alreadyQueued: false,
-              distanceMeters: geo.distanceMeters,
-              radiusMeters: geo.radiusMeters,
-              message: `Absensi GPS berhasil (${geo.distanceMeters} m dari toko)! ${smt.smtName} terdaftar ke ekor antrian #${mutation.data.queueNumber}.`,
-              db: env.db,
-            },
-          };
-        });
+            return {
+              envelope: env,
+              changed: true,
+              result: {
+                ok: true,
+                alreadyQueued: false,
+                distanceMeters: geo.distanceMeters,
+                radiusMeters: geo.radiusMeters,
+                message: `Absensi GPS berhasil (${geo.distanceMeters} m dari toko)! ${smt.smtName} terdaftar ke ekor antrian #${mutation.data.queueNumber}.`,
+                db: env.db,
+              },
+            };
+          },
+          { strictSync: true },
+        );
+
+        if (out.ok && !out.alreadyQueued && getPersistenceMode() === 'gas_lockservice') {
+          const addedEntry = out.db.dailyQueue.find(
+            (q) =>
+              q.date === out.db.settings.operationalDate &&
+              q.employeeId === employeeId &&
+              q.queueStatus !== 'OFFLINE',
+          );
+          if (addedEntry) {
+            await registerQueueEntryInGas(addedEntry);
+          }
+        }
 
         sendJson(res, out.ok ? 200 : 400, {
           ok: out.ok,

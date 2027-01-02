@@ -124,16 +124,24 @@ export default function App() {
     (next: PublicQueueSnapshot) => {
       consecutiveFailuresRef.current = 0;
       setSnapshot((prev) => {
-        // Never allow a transient cold-lambda response on the same operational day with a lower
-        // stateVersion to wipe a populated queue back to empty on screen.
-        if (
+        // Never allow a transient cold-lambda/empty response on the same operational day
+        // while the store is OPEN to wipe a populated queue back to empty on screen.
+        const prevCount = prev
+          ? prev.waitingQueue.length + prev.activeSessions.length + prev.pausedQueue.length
+          : 0;
+        const nextCount =
+          next.waitingQueue.length + next.activeSessions.length + next.pausedQueue.length;
+        const sameOpenDay =
           prev &&
           prev.settings.operationalDate === next.settings.operationalDate &&
-          next.stateVersion < prev.stateVersion &&
-          prev.waitingQueue.length + prev.activeSessions.length >
-            next.waitingQueue.length + next.activeSessions.length
-        ) {
-          return prev;
+          next.settings.systemStatus === 'OPEN';
+        if (sameOpenDay && prevCount > 0) {
+          if (nextCount === 0) {
+            return prev;
+          }
+          if (next.stateVersion < prev.stateVersion && prevCount > nextCount) {
+            return prev;
+          }
         }
         saveDailySnapshotCache(next);
         return next;
@@ -545,7 +553,7 @@ export default function App() {
       )}
 
       {/* Main Content (bottom padding on mobile keeps content clear of bottom tab bar) */}
-      <main className={`flex-1 transition-all duration-200 pb-24 ${activeView === 'display' ? 'md:pb-0' : 'md:pb-4'} ${desktopOffsetClass}`}>
+      <main className={`flex-1 transition-all duration-200 pb-24 ${activeView === 'display' || activeView === 'capaian' ? 'md:pb-0' : 'md:pb-4'} ${desktopOffsetClass}`}>
         {!snapshot ? (
           <div className="min-h-[60vh] flex items-center justify-center px-6">
             <div className="text-center space-y-2 rounded-3xl glass-panel px-8 py-7">

@@ -201,3 +201,52 @@ test('Registered SMT queue persists all day until 22:09 WIB and only freezes at 
   assert.equal(atClose.db.dailyQueue.filter((q) => q.queueStatus === 'FROZEN').length, 2);
 });
 
+test('Supports 40 distinct SMTs daily with deterministic Q-YYYY-MM-DD-EMP_ID IDs and zero lost rows across concurrent instances', async () => {
+  const { MAX_DAILY_SMT_CAPACITY, makeDailyQueueId } = await import('../shared/queueLogic');
+  assert.equal(MAX_DAILY_SMT_CAPACITY, 40);
+
+  const dateStr = '2027-01-01';
+  const fortySmt: SmtMasterRecord[] = Array.from({ length: 40 }, (_, i) => ({
+    employeeId: String(100001 + i),
+    smtName: `SMT_${String(i + 1).padStart(2, '0')}`,
+    photoUrl: '',
+    activeStatus: 'ACTIVE',
+    role: 'SMT',
+    specialty: 'Living',
+  }));
+
+  let instanceA = createInitialDatabase(wib(dateStr, '08:30:00'), { smtMaster: fortySmt });
+  let instanceB = createInitialDatabase(wib(dateStr, '08:30:00'), { smtMaster: fortySmt });
+
+  for (let i = 0; i < 40; i++) {
+    const mins = String(i % 60).padStart(2, '0');
+    const hrs = String(9 + Math.floor(i / 60)).padStart(2, '0');
+    const ts = wib(dateStr, `${hrs}:${mins}:00`);
+    const emp = fortySmt[i].employeeId;
+    if (i % 2 === 0) {
+      instanceA = registerSmtToQueue(instanceA, { employeeId: emp, actor: `GPS_LOGIN:${emp}`, now: ts }).db;
+    } else {
+      instanceB = registerSmtToQueue(instanceB, { employeeId: emp, actor: `GPS_LOGIN:${emp}`, now: ts }).db;
+    }
+  }
+
+  const merged = mergeRemoteAndLocalDb(instanceA, instanceB);
+  const waiting = getWaitingQueue(merged);
+  assert.equal(waiting.length, 40);
+
+  const uniqueIds = new Set(waiting.map((w) => w.queueId));
+  assert.equal(uniqueIds.size, 40);
+  for (let i = 0; i < 40; i++) {
+    const expectedEmp = fortySmt[i].employeeId;
+    const expectedQueueId = makeDailyQueueId(dateStr, expectedEmp);
+    assert.equal(expectedQueueId, `Q-${dateStr}-${expectedEmp}`);
+    const entry = waiting.find((w) => w.employeeId === expectedEmp);
+    assert.ok(entry, `Missing SMT ${expectedEmp}`);
+    assert.equal(entry.queueId, expectedQueueId);
+  }
+  assert.deepEqual(
+    waiting.map((w) => w.employeeId),
+    fortySmt.map((s) => s.employeeId),
+  );
+  assert.ok(merged.nextQueueSequence > waiting[39].queueNumber);
+});

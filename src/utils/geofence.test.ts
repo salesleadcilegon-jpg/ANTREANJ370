@@ -37,17 +37,33 @@ test('coordinate ~100m away inside mall parking is accepted', () => {
   assert.ok(res.distanceMeters > 85 && res.distanceMeters < 115);
 });
 
-test('coordinate 500m away outside mall is rejected when radius is 200m', () => {
-  const res = evaluateStoreGeofence(
-    DEFAULT_STORE_LATITUDE + 0.0045,
+test('radius below 1km is automatically raised to minimum 1000m (500m accepted, 1500m rejected)', () => {
+  assert.equal(sanitizeRadiusMeters(200), 1000);
+  assert.equal(sanitizeRadiusMeters(500), 1000);
+  assert.equal(sanitizeRadiusMeters(1500), 1500);
+
+  const inside = evaluateStoreGeofence(
+    DEFAULT_STORE_LATITUDE + 0.0045, // ~500m away
     DEFAULT_STORE_LONGITUDE,
     DEFAULT_STORE_LATITUDE,
     DEFAULT_STORE_LONGITUDE,
-    200,
+    200, // clamped to 1000m
   );
-  assert.equal(res.validCoordinates, true);
-  assert.equal(res.withinRadius, false);
-  assert.ok(res.distanceMeters > 450 && res.distanceMeters < 550);
+  assert.equal(inside.validCoordinates, true);
+  assert.equal(inside.radiusMeters, 1000);
+  assert.equal(inside.withinRadius, true);
+  assert.ok(inside.distanceMeters > 450 && inside.distanceMeters < 550);
+
+  const outside = evaluateStoreGeofence(
+    DEFAULT_STORE_LATITUDE + 0.0135, // ~1500m away
+    DEFAULT_STORE_LONGITUDE,
+    DEFAULT_STORE_LATITUDE,
+    DEFAULT_STORE_LONGITUDE,
+    1000,
+  );
+  assert.equal(outside.validCoordinates, true);
+  assert.equal(outside.withinRadius, false);
+  assert.ok(outside.distanceMeters > 1400 && outside.distanceMeters < 1600);
 });
 
 test('invalid coordinates are safely rejected', () => {
