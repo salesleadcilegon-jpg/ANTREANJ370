@@ -87,32 +87,33 @@ test('Scenario 1-3: Fixed Entrance Rotation L1-A -> L1-B -> L2-A, early finish d
   assert.equal(r4.db.settings.nextDispatchIndex, 2);
 });
 
-test('Admin override allows starting Buddy for waiting SMT #2 while regular SMT cannot', () => {
+test('Flexible floor mode: any waiting SMT can start Buddy directly without waiting for #1, and Admin override works', () => {
   const t0 = wibDate('2026-12-17', '10:30:00');
   const db = createInitialDatabase(t0, { seedQueue: true, smtMaster: TEST_SMT_FIXTURE });
 
-  // Regular SMT cannot bypass #1
-  const blocked = startBuddySession(db, {
+  // Regular SMT #2 can now flexibly click Buddy directly on the floor
+  const flexStart = startBuddySession(db, {
     employeeId: 'SMT-102',
     actor: 'SMT-102',
-    opId: 'op-smt-skip',
+    opId: 'op-smt-flex',
     now: t0,
   });
-  assert.equal(blocked.ok, false);
-  assert.equal(blocked.code, 'NOT_FIRST_IN_QUEUE');
+  assert.equal(flexStart.ok, true);
+  assert.equal(flexStart.data?.employeeId, 'SMT-102');
+  assert.equal(flexStart.data?.standbySlot, 'L1-A');
+  assert.equal(flexStart.nextWaitingSmt?.employeeId, 'SMT-101');
 
-  // Admin override CAN start #2 when #1 forgot to click Buddy
-  const overrideRes = startBuddySession(db, {
-    employeeId: 'SMT-102',
+  // Admin override CAN also start another waiting SMT (#3)
+  const overrideRes = startBuddySession(flexStart.db, {
+    employeeId: 'SMT-103',
     actor: 'ADMIN',
     opId: 'op-admin-override',
     allowAdminOverride: true,
     now: t0,
   });
   assert.equal(overrideRes.ok, true);
-  assert.equal(overrideRes.data?.employeeId, 'SMT-102');
-  assert.equal(overrideRes.data?.standbySlot, 'L1-A');
-  assert.equal(overrideRes.nextWaitingSmt?.employeeId, 'SMT-101');
+  assert.equal(overrideRes.data?.employeeId, 'SMT-103');
+  assert.equal(overrideRes.data?.standbySlot, 'L1-B');
 });
 
 test('Pending / NO_TRANSACTION requires a reason and records pendingValue', () => {

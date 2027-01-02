@@ -92,6 +92,28 @@
   background: #FF3B1A;
 }
 
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+@keyframes progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  50% {
+    transform: translateX(60%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+.animate-progress-slide {
+  animation: progress-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 @media print {
   body {
     background: #ffffff !important;

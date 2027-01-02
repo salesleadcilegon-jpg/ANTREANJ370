@@ -9,15 +9,20 @@ import {
   Award,
   BarChart3,
   BookOpen,
+  Calculator,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ListOrdered,
+  Loader2,
   LogIn,
   LogOut,
   PlayCircle,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   UserCheck,
+  X,
 } from 'lucide-react';
 import type { AuthSessionUser, PublicQueueSnapshot } from './types/buddyQueue';
 import {
@@ -38,9 +43,11 @@ import { PublicQueueDisplay } from './pages/PublicQueueDisplay';
 import { SmtOperationPanel } from './pages/SmtOperationPanel';
 import { AnalyticsDashboard } from './pages/AnalyticsDashboard';
 import { SmtAchievementShowcase } from './pages/SmtAchievementShowcase';
+import { PromoCalculatorPage } from './pages/PromoCalculatorPage';
+import { AlishaChatPage } from './pages/AlishaChatPage';
 import { AdminConsole } from './pages/AdminConsole';
 
-type AppView = 'display' | 'smt' | 'dashboard' | 'capaian' | 'admin';
+type AppView = 'display' | 'smt' | 'dashboard' | 'capaian' | 'promo' | 'alisha' | 'admin';
 
 interface NavItem {
   id: AppView;
@@ -52,8 +59,10 @@ interface NavItem {
 const PUBLIC_AND_ADMIN_NAV: NavItem[] = [
   { id: 'display', label: 'List Antrian', shortLabel: 'Antrian', icon: ListOrdered },
   { id: 'smt', label: 'Panel SMT', shortLabel: 'SMT', icon: UserCheck },
-  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: BarChart3 },
+  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Stats', icon: BarChart3 },
   { id: 'capaian', label: 'Capaian SMT', shortLabel: 'Capaian', icon: Award },
+  { id: 'promo', label: 'Kalkulator Promo', shortLabel: 'Promo', icon: Calculator },
+  { id: 'alisha', label: 'Alisha AI', shortLabel: 'Alisha', icon: Sparkles },
   { id: 'admin', label: 'Admin', shortLabel: 'Admin', icon: ShieldCheck },
 ];
 
@@ -61,9 +70,13 @@ const PUBLIC_AND_ADMIN_NAV: NavItem[] = [
 const SMT_ONLY_NAV: NavItem[] = [
   { id: 'smt', label: 'Panel SMT', shortLabel: 'Panel', icon: UserCheck },
   { id: 'display', label: 'List Antrian', shortLabel: 'Antrian', icon: ListOrdered },
-  { id: 'dashboard', label: 'Dashboard Saya', shortLabel: 'Performa', icon: BarChart3 },
+  { id: 'dashboard', label: 'Dashboard Saya', shortLabel: 'Stats', icon: BarChart3 },
   { id: 'capaian', label: 'Capaian SMT', shortLabel: 'Capaian', icon: Award },
+  { id: 'promo', label: 'Kalkulator Promo', shortLabel: 'Promo', icon: Calculator },
+  { id: 'alisha', label: 'Alisha AI', shortLabel: 'Alisha', icon: Sparkles },
 ];
+
+const FALLBACK_APP_NAME = 'ANTREAN INFORMA CILEGON';
 
 export default function App() {
   const [showIntro, setShowIntro] = useState<boolean>(() => {
@@ -78,14 +91,6 @@ export default function App() {
     }
   });
 
-  const [activeView, setActiveView] = useState<AppView>('display');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [snapshot, setSnapshot] = useState<PublicQueueSnapshot | null>(() =>
-    loadDailySnapshotCache(),
-  );
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalDefaultTab, setAuthModalDefaultTab] = useState<'SMT' | 'ADMIN' | 'DISPLAY'>('SMT');
   const [authUser, setAuthUser] = useState<AuthSessionUser>(() => {
     const saved = loadStoredSmtSession();
     if (saved) {
@@ -97,7 +102,20 @@ export default function App() {
       displayName: 'Public Queue Display',
     };
   });
+
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    loadStoredSmtSession() ? 'smt' : 'display',
+  );
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [snapshot, setSnapshot] = useState<PublicQueueSnapshot | null>(() =>
+    loadDailySnapshotCache(),
+  );
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalDefaultTab, setAuthModalDefaultTab] = useState<'SMT' | 'ADMIN' | 'DISPLAY'>('SMT');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [successPopup, setSuccessPopup] = useState<string | null>(null);
 
   const initialSnapshotLoadedRef = useRef(false);
   const lastReminderIdRef = useRef<string | null>(null);
@@ -110,7 +128,24 @@ export default function App() {
     [isSmtSession],
   );
 
+  // Dynamic app name strictly driven by REMINDER_AKUN column A2
+  const appName = useMemo(() => {
+    const sheetBrand = snapshot?.reminderAccount?.storeName?.trim();
+    return sheetBrand || FALLBACK_APP_NAME;
+  }, [snapshot?.reminderAccount?.storeName]);
+
+  useEffect(() => {
+    document.title = `${appName} — Smart Retail Service`;
+  }, [appName]);
+
   const showToast = useCallback((type: 'success' | 'error', text: string) => {
+    if (type === 'success') {
+      // Prominent "Data berhasil tersimpan" style popup for saves/submissions
+      if (/tersimpan|berhasil|diperbarui|memulai sesi|terdaftar|pause|aktif kembali/i.test(text)) {
+        setSuccessPopup(text);
+        return;
+      }
+    }
     setToast({ type, text });
   }, []);
 
@@ -120,12 +155,16 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  useEffect(() => {
+    if (!successPopup) return;
+    const id = window.setTimeout(() => setSuccessPopup(null), 2800);
+    return () => window.clearTimeout(id);
+  }, [successPopup]);
+
   const handleSnapshotIncoming = useCallback(
     (next: PublicQueueSnapshot) => {
       consecutiveFailuresRef.current = 0;
       setSnapshot((prev) => {
-        // Never allow a transient cold-lambda/empty response on the same operational day
-        // while the store is OPEN to wipe a populated queue back to empty on screen.
         const prevCount = prev
           ? prev.waitingQueue.length + prev.activeSessions.length + prev.pausedQueue.length
           : 0;
@@ -136,12 +175,8 @@ export default function App() {
           prev.settings.operationalDate === next.settings.operationalDate &&
           next.settings.systemStatus === 'OPEN';
         if (sameOpenDay && prevCount > 0) {
-          if (nextCount === 0) {
-            return prev;
-          }
-          if (next.stateVersion < prev.stateVersion && prevCount > nextCount) {
-            return prev;
-          }
+          if (nextCount === 0) return prev;
+          if (next.stateVersion < prev.stateVersion && prevCount > nextCount) return prev;
         }
         saveDailySnapshotCache(next);
         return next;
@@ -166,21 +201,22 @@ export default function App() {
           next.latestReminder.status === 'SENT'
             ? 'terkirim'
             : 'siap dikirim dari Admin via WhatsApp';
-        showToast(
-          'success',
-          `Reminder WA untuk ${next.latestReminder.recipientName} ${statusLabel}.`,
-        );
+        setToast({
+          type: 'success',
+          text: `Reminder WA untuk ${next.latestReminder.recipientName} ${statusLabel}.`,
+        });
       } else if (incomingReminderId) {
         lastReminderIdRef.current = incomingReminderId;
       }
     },
-    [showToast, authUser.role],
+    [authUser.role],
   );
 
   const loadSnapshotNow = useCallback(
-    async (forceFresh = false) => {
+    async (forceFresh = false, showBar = false) => {
       if (pollInFlightRef.current) return;
       pollInFlightRef.current = true;
+      if (showBar) setIsSyncing(true);
       try {
         const snap = await fetchSnapshot(forceFresh);
         handleSnapshotIncoming(snap);
@@ -191,12 +227,13 @@ export default function App() {
         }
       } finally {
         pollInFlightRef.current = false;
+        if (showBar) setIsSyncing(false);
       }
     },
     [handleSnapshotIncoming],
   );
 
-  // Verify restored daily SMT session silently on mount; revert to DISPLAY if expired/invalid
+  // Verify persistent 1x SMT session silently on mount; keep logged in unless token rejected
   useEffect(() => {
     const saved = loadStoredSmtSession();
     if (!saved) return;
@@ -212,17 +249,22 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Keep session in memory/localStorage until next successful check
+        // Keep persistent session on transient offline errors
       });
   }, []);
 
-  // Single fresh snapshot fetch on mount & when switching menu tabs
-  // (continuous SSE + polling stays scoped strictly to Dashboard)
+  // Fast non-blocking initial fetch + light background refresh on tab switch
   useEffect(() => {
-    void loadSnapshotNow(true);
+    if (activeView === 'promo') return; // Embedded iframe loads independently
+    void loadSnapshotNow(!initialSnapshotLoadedRef.current, true);
   }, [activeView, loadSnapshotNow]);
 
-  // Realtime SSE stream (/api/stream) + 2.5s polling + focus re-sync ONLY on the Dashboard page
+  // Smooth scroll back to top on view switch
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [activeView]);
+
+  // Realtime SSE stream (/api/stream) + 2.5s polling + focus re-sync ONLY on Dashboard page
   useEffect(() => {
     if (activeView !== 'dashboard') return;
     let active = true;
@@ -230,7 +272,7 @@ export default function App() {
 
     const poll = async () => {
       if (!active) return;
-      await loadSnapshotNow();
+      await loadSnapshotNow(false, false);
     };
     void poll();
 
@@ -255,7 +297,7 @@ export default function App() {
 
     const interval = window.setInterval(() => {
       void poll();
-    }, 2500);
+    }, 3500);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -276,7 +318,6 @@ export default function App() {
     };
   }, [activeView, loadSnapshotNow, handleSnapshotIncoming]);
 
-  // Prevent SMT session from ever staying on the Admin view
   useEffect(() => {
     if (isSmtSession && activeView === 'admin') {
       setActiveView('smt');
@@ -288,7 +329,7 @@ export default function App() {
       try {
         sessionStorage.setItem('buddy_queue_intro_seen', '1');
       } catch {
-        // Ignore storage restrictions on mobile/private browsers.
+        // Ignore storage restrictions
       }
     }
     setShowIntro(false);
@@ -324,7 +365,7 @@ export default function App() {
       }
       showToast(
         'success',
-        extra?.checkInMessage || `Berhasil masuk sebagai ${user.displayName} (${user.role}).`,
+        extra?.checkInMessage || `Berhasil masuk sebagai ${user.displayName}.`,
       );
     },
     [showToast],
@@ -339,16 +380,32 @@ export default function App() {
     }
     setAuthUser({ role: 'DISPLAY', displayName: 'Public Queue Display' });
     setActiveView('display');
-    showToast('success', 'Anda telah keluar dari sesi login.');
-  }, [showToast]);
+    setToast({ type: 'success', text: 'Anda telah keluar dari sesi login.' });
+  }, []);
 
   const desktopOffsetClass = sidebarCollapsed ? 'md:pl-[104px]' : 'md:pl-[256px]';
+  const isFullHeightDesktopView =
+    activeView === 'display' ||
+    activeView === 'capaian' ||
+    activeView === 'promo' ||
+    activeView === 'alisha';
 
   return (
     <div
       className="min-h-screen bg-[#EADBBF] text-[#233A2B] flex flex-col"
       data-state={snapshot?.settings.systemStatus ?? 'LOADING'}
     >
+      {/* Top Indeterminate Progress Bar during Background Sync / Tab Load */}
+      {isSyncing && (
+        <div
+          className="fixed top-0 inset-x-0 z-50 h-1 bg-[#233A2B]/12 overflow-hidden pointer-events-none no-print"
+          role="progressbar"
+          aria-label="Menyinkronkan data"
+        >
+          <div className="h-full w-1/3 bg-[#FF3B1A] animate-progress-slide" />
+        </div>
+      )}
+
       {showIntro && <ShowroomIntro3D snapshot={snapshot} onComplete={handleFinishIntro} />}
 
       {/* Desktop Floating Glassmorphism Left Sidebar */}
@@ -358,29 +415,29 @@ export default function App() {
           sidebarCollapsed ? 'w-[76px]' : 'w-[228px]'
         }`}
       >
-        <div className="space-y-6">
-          {/* Brand + Collapse Toggle */}
+        <div className="space-y-5 overflow-y-auto pr-0.5">
+          {/* Dynamic Brand from REMINDER_AKUN!A2 + Collapse Toggle */}
           <div className="flex items-center justify-between gap-2 px-1.5 pt-1">
             {!sidebarCollapsed &&
               (authUser.role === 'DISPLAY' ? (
                 <button
                   type="button"
                   onClick={() => setActiveView('display')}
-                  className="text-left cursor-pointer"
+                  className="text-left cursor-pointer min-w-0"
                 >
-                  <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
-                    BUDDY QUEUE
+                  <div className="text-[13px] font-display font-extrabold tracking-tight text-[#EADBBF] leading-tight line-clamp-2">
+                    {appName}
                   </div>
-                  <div className="text-[11px] text-[#EADBBF]/65 whitespace-nowrap">
-                    Informa Cilegon Mall
+                  <div className="text-[10px] text-[#EADBBF]/65 truncate mt-0.5">
+                    Smart Retail Service
                   </div>
                 </button>
               ) : (
                 <div className="text-left select-none min-w-0">
-                  <div className="text-base font-display font-extrabold tracking-tight text-[#EADBBF] whitespace-nowrap">
-                    BUDDY QUEUE
+                  <div className="text-[13px] font-display font-extrabold tracking-tight text-[#EADBBF] leading-tight line-clamp-2">
+                    {appName}
                   </div>
-                  <div className="text-[11px] text-[#EADBBF]/70 truncate">
+                  <div className="text-[10px] text-[#EADBBF]/70 truncate mt-0.5">
                     {isSmtSession
                       ? `${authUser.displayName.split(' ')[0]} · ${authUser.employeeId}`
                       : 'Mode Administrator'}
@@ -402,7 +459,7 @@ export default function App() {
           </div>
 
           {/* Role-Specific Navigation */}
-          <nav className="space-y-1.5">
+          <nav className="space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeView === item.id;
@@ -412,22 +469,22 @@ export default function App() {
                   type="button"
                   onClick={() => setActiveView(item.id)}
                   title={item.label}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-semibold transition-colors duration-75 cursor-pointer whitespace-nowrap ${
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#FF3B1A] text-white shadow-[0_8px_18px_-6px_rgba(255,59,26,0.55)]'
                       : 'text-[#EADBBF]/85 hover:bg-[#EADBBF]/12 hover:text-[#EADBBF]'
                   } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span>{item.label}</span>}
+                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        {/* Bottom Actions: Video Tutorial + PDF Manual + Login (Public) vs Logout (SMT / Admin) */}
-        <div className="pt-3 border-t border-[#EADBBF]/18 space-y-2">
+        {/* Bottom Actions: Video Tutorial + PDF Manual + Login/Logout */}
+        <div className="pt-3 border-t border-[#EADBBF]/18 space-y-1.5 shrink-0">
           <a
             href="/Panduan-Simulasi-SMT-BUDDY-QUEUE.mp4"
             download="Panduan-Simulasi-SMT-BUDDY-QUEUE.mp4"
@@ -493,16 +550,16 @@ export default function App() {
               className="text-left cursor-pointer min-w-0"
             >
               <div className="text-sm font-display font-extrabold tracking-tight text-[#EADBBF] truncate">
-                BUDDY QUEUE
+                {appName}
               </div>
               <div className="text-[10px] text-[#EADBBF]/70 truncate">
-                Informa Cilegon Mall
+                Smart Retail Service
               </div>
             </button>
           ) : (
             <div className="text-left select-none min-w-0">
               <div className="text-sm font-display font-extrabold tracking-tight text-[#EADBBF] truncate">
-                BUDDY QUEUE
+                {appName}
               </div>
               <div className="text-[10px] text-[#EADBBF]/75 truncate">
                 {isSmtSession
@@ -534,7 +591,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Persistent Sync Reconnect Notice (only shown after 2 consecutive failures) */}
+      {/* Persistent Sync Reconnect Notice */}
       {syncError && (
         <div
           className={`bg-[#FFE4DE] border-b border-[#FF3B1A]/45 px-4 py-2 text-xs text-[#7A1806] font-medium flex flex-wrap items-center justify-center gap-3 ${desktopOffsetClass}`}
@@ -543,7 +600,7 @@ export default function App() {
           <span>Menghubungkan ulang sinkronisasi server: {syncError}</span>
           <button
             type="button"
-            onClick={() => void loadSnapshotNow()}
+            onClick={() => void loadSnapshotNow(true, true)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FF3B1A] text-white font-bold cursor-pointer"
           >
             <RefreshCw className="w-3 h-3" />
@@ -552,61 +609,96 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content (bottom padding on mobile keeps content clear of bottom tab bar) */}
-      <main className={`flex-1 transition-all duration-200 pb-24 ${activeView === 'display' || activeView === 'capaian' ? 'md:pb-0' : 'md:pb-4'} ${desktopOffsetClass}`}>
-        {!snapshot ? (
+      {/* Main Content with Smooth Page Transitions */}
+      <main
+        className={`flex-1 transition-all duration-200 pb-24 ${
+          isFullHeightDesktopView ? 'md:pb-0' : 'md:pb-4'
+        } ${desktopOffsetClass}`}
+      >
+        {activeView === 'promo' ? (
+          <motion.div
+            key="view-promo"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25 }}
+          >
+            <PromoCalculatorPage appName={appName} />
+          </motion.div>
+        ) : !snapshot ? (
           <div className="min-h-[60vh] flex items-center justify-center px-6">
-            <div className="text-center space-y-2 rounded-3xl glass-panel px-8 py-7">
-              <div className="text-sm font-bold text-[#FF3B1A]">
-                Memuat Data Antrian Informa Cilegon...
+            <div className="text-center space-y-3 rounded-3xl glass-panel px-8 py-7 max-w-sm w-full">
+              <Loader2 className="w-8 h-8 text-[#FF3B1A] animate-spin mx-auto" />
+              <div className="text-sm font-bold text-[#233A2B]">
+                Memuat {appName}...
               </div>
-              <div className="text-xs text-[#233A2B]/75">
-                Menyinkronkan data Google Sheets &amp; posisi rotasi L1-A · L1-B · L2-A
+              <div className="h-1.5 w-full rounded-full bg-[#233A2B]/12 overflow-hidden">
+                <div className="h-full w-2/5 rounded-full bg-[#FF3B1A] animate-progress-slide" />
+              </div>
+              <div className="text-xs text-[#233A2B]/70">
+                Menyinkronkan data antrian &amp; capaian sales...
               </div>
             </div>
           </div>
-        ) : activeView === 'display' ? (
-          <PublicQueueDisplay
-            snapshot={snapshot}
-            onReplayTeaser={() => setShowIntro(true)}
-            onRefresh={() => loadSnapshotNow(true)}
-          />
-        ) : activeView === 'smt' ? (
-          <SmtOperationPanel
-            snapshot={snapshot}
-            authUser={authUser}
-            onSnapshotUpdate={handleSnapshotIncoming}
-            onRequireLogin={() => openLoginFor('SMT')}
-            onLogout={() => void handleLogout()}
-            onNotify={showToast}
-          />
-        ) : activeView === 'dashboard' ? (
-          <AnalyticsDashboard
-            snapshot={snapshot}
-            lockedEmployeeId={isSmtSession ? authUser.employeeId : undefined}
-            lockedEmployeeName={isSmtSession ? authUser.displayName : undefined}
-          />
-        ) : activeView === 'capaian' ? (
-          <SmtAchievementShowcase
-            snapshot={snapshot}
-            initialEmployeeId={isSmtSession ? authUser.employeeId : undefined}
-          />
         ) : (
-          <AdminConsole
-            snapshot={snapshot}
-            authUser={authUser}
-            onSnapshotUpdate={handleSnapshotIncoming}
-            onRequireLogin={() => openLoginFor('ADMIN')}
-            onAuthenticated={handleAuthenticated}
-            onNotify={showToast}
-          />
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`view-${activeView}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: 'easeOut' }}
+            >
+              {activeView === 'display' ? (
+                <PublicQueueDisplay
+                  snapshot={snapshot}
+                  onReplayTeaser={() => setShowIntro(true)}
+                  onRefresh={() => loadSnapshotNow(true, true)}
+                />
+              ) : activeView === 'smt' ? (
+                <SmtOperationPanel
+                  snapshot={snapshot}
+                  authUser={authUser}
+                  onSnapshotUpdate={handleSnapshotIncoming}
+                  onRequireLogin={() => openLoginFor('SMT')}
+                  onLogout={() => void handleLogout()}
+                  onNotify={showToast}
+                />
+              ) : activeView === 'dashboard' ? (
+                <AnalyticsDashboard
+                  snapshot={snapshot}
+                  lockedEmployeeId={isSmtSession ? authUser.employeeId : undefined}
+                  lockedEmployeeName={isSmtSession ? authUser.displayName : undefined}
+                />
+              ) : activeView === 'capaian' ? (
+                <SmtAchievementShowcase
+                  snapshot={snapshot}
+                  initialEmployeeId={isSmtSession ? authUser.employeeId : undefined}
+                />
+              ) : activeView === 'alisha' ? (
+                <AlishaChatPage
+                  snapshot={snapshot}
+                  authUser={authUser}
+                  appName={appName}
+                />
+              ) : (
+                <AdminConsole
+                  snapshot={snapshot}
+                  authUser={authUser}
+                  onSnapshotUpdate={handleSnapshotIncoming}
+                  onRequireLogin={() => openLoginFor('ADMIN')}
+                  onAuthenticated={handleAuthenticated}
+                  onNotify={showToast}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
         )}
       </main>
 
-      {/* Mobile Floating Glass Bottom Navigation Bar */}
+      {/* Mobile Floating Glass Bottom Navigation Bar (scrollable cleanly for 6-7 items) */}
       <nav
         aria-label="Navigasi Mobile"
-        className="md:hidden fixed bottom-2.5 left-3 right-3 z-30 rounded-2xl glass-sidebar px-2 py-1.5 flex items-center justify-around gap-1 no-print"
+        className="md:hidden fixed bottom-2.5 left-3 right-3 z-30 rounded-2xl glass-sidebar px-1.5 py-1.5 flex items-center gap-0.5 overflow-x-auto no-print"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -616,7 +708,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveView(item.id)}
-              className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[10px] font-bold transition-colors cursor-pointer min-w-0 ${
+              className={`flex-1 min-w-[54px] flex flex-col items-center justify-center gap-0.5 py-1.5 px-1 rounded-xl text-[9.5px] font-bold transition-colors cursor-pointer shrink-0 ${
                 active
                   ? 'bg-[#FF3B1A] text-white shadow-sm'
                   : 'text-[#EADBBF]/80 hover:text-[#EADBBF]'
@@ -629,7 +721,59 @@ export default function App() {
         })}
       </nav>
 
-      {/* Toast Notification (top-right on desktop so it never covers WIB clock or bottom slots) */}
+      {/* Prominent Success Popup Modal ("Data berhasil tersimpan") */}
+      <AnimatePresence>
+        {successPopup && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-[#16261B]/35 backdrop-blur-[2px] px-4"
+            onClick={() => setSuccessPopup(null)}
+            role="alertdialog"
+            aria-live="assertive"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.92, y: 8 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 28 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-3xl bg-[#F6EEE0] border border-[#1E7E4E]/35 p-6 shadow-2xl text-center space-y-3 relative overflow-hidden"
+            >
+              <button
+                type="button"
+                onClick={() => setSuccessPopup(null)}
+                aria-label="Tutup notifikasi"
+                className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-[#233A2B]/55 hover:text-[#233A2B] hover:bg-[#233A2B]/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <div className="w-14 h-14 rounded-2xl bg-[#1E7E4E]/15 border border-[#1E7E4E]/35 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-8 h-8 text-[#1E7E4E]" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-lg font-display font-bold text-[#233A2B]">
+                  Data Berhasil Tersimpan
+                </h2>
+                <p className="text-xs sm:text-sm text-[#233A2B]/80 leading-relaxed">
+                  {successPopup}
+                </p>
+              </div>
+              <div className="h-1 w-full rounded-full bg-[#233A2B]/10 overflow-hidden mt-2">
+                <motion.div
+                  initial={{ width: '100%' }}
+                  animate={{ width: '0%' }}
+                  transition={{ duration: 2.8, ease: 'linear' }}
+                  className="h-full bg-[#1E7E4E]"
+                />
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Error / Info Toast Notification */}
       <AnimatePresence>
         {toast && (
           <motion.div
@@ -648,9 +792,10 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Auth Modal (opened only when logged out or clicking Login) */}
+      {/* Auth Modal */}
       <AuthModal
         open={authModalOpen}
+        appName={appName}
         smtList={snapshot?.smtMaster ?? []}
         storeSettings={
           snapshot
@@ -670,4 +815,3 @@ export default function App() {
     </div>
   );
 }
-

@@ -41,7 +41,7 @@ test('pickRandomTeaserSmts excludes inactive SMTs and prioritizes entries with p
 });
 
 test('buildSmtSpotlightProfiles computes doughnut, bars, insights, and action plans accurately', () => {
-  assert.equal(SPOTLIGHT_DURATION_SECONDS, 90);
+  assert.equal(SPOTLIGHT_DURATION_SECONDS, 60);
   const refDate = new Date('2026-12-29T15:00:00+07:00');
   const sessions: BuddySessionRecord[] = [
     {

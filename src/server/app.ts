@@ -18,6 +18,7 @@ import {
   togglePauseSmt,
 } from '../shared/queueLogic';
 import type { PublicQueueSnapshot, SmtMasterRecord, StandbySlotConfig } from '../types/buddyQueue';
+import { askAlishaAnalyst } from './alishaAnalyst';
 import {
   evaluateStoreGeofence,
   sanitizeRadiusMeters,
@@ -759,6 +760,47 @@ export function createApiHandler(): ApiRequestHandler {
         const user = extractBearerUser(req);
         const includeAudit = user?.role === 'ADMIN';
         sendJson(res, 200, { ok: true, snapshot: buildPublicSnapshot(env.db, includeAudit) });
+        return;
+      }
+
+      // Live AI Sales Analyst Chat ("Alisha") — grounded in real MTD & 7-day data
+      if (method === 'POST' && pathname === '/api/alisha/chat') {
+        const body = await readJsonBody(req);
+        const question = typeof body.question === 'string' ? body.question.trim() : '';
+        if (!question) {
+          sendJson(res, 400, { ok: false, error: 'Pertanyaan tidak boleh kosong.' });
+          return;
+        }
+        if (question.length > 1500) {
+          sendJson(res, 400, { ok: false, error: 'Pertanyaan terlalu panjang (maksimal 1500 karakter).' });
+          return;
+        }
+        const rawHistory = Array.isArray(body.history) ? body.history : [];
+        const history = rawHistory
+          .filter(
+            (m): m is { role: 'user' | 'assistant'; text: string } =>
+              Boolean(m) &&
+              (m.role === 'user' || m.role === 'assistant') &&
+              typeof m.text === 'string' &&
+              m.text.trim().length > 0,
+          )
+          .slice(-10);
+
+        try {
+          const env = await readEnvelope({ refreshRemoteIfStale: true });
+          const user = extractBearerUser(req);
+          const result = await askAlishaAnalyst({
+            db: env.db,
+            question,
+            history,
+            employeeId: user?.role === 'SMT' ? user.employeeId : undefined,
+          });
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Gagal memproses pertanyaan Alisha.';
+          console.error('[ALISHA AI Error]', msg);
+          sendJson(res, 502, { ok: false, error: msg });
+        }
         return;
       }
 

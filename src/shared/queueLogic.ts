@@ -507,31 +507,63 @@ export function startBuddySession(
     };
   }
 
-  // Enforce global FIFO order for SMT users; Admin override may start any WAITING SMT
+  // Flexible floor mode: any ACTIVE logged-in SMT may press Buddy without waiting for #1.
+  // If they reopened the link via persistent 1x login and aren't in today's dailyQueue yet, auto-register them.
+  const normalizedEmpId = params.employeeId.trim().toUpperCase();
   const waiting = getWaitingQueue(db);
-  const firstEligible = waiting[0];
-  if (!firstEligible) {
-    return {
-      ok: false,
-      db,
-      code: 'QUEUE_EMPTY',
-      error: 'Tidak ada SMT yang menunggu di antrian.',
-    };
-  }
-
-  let targetEntry = firstEligible;
+  let targetEntry = waiting.find((w) => w.employeeId.trim().toUpperCase() === normalizedEmpId);
   let isOverride = false;
-  if (firstEligible.employeeId !== params.employeeId) {
-    if (!params.allowAdminOverride) {
+
+  if (!targetEntry) {
+    const pausedOrFrozen = db.dailyQueue.find(
+      (q) =>
+        q.date === db.settings.operationalDate &&
+        q.employeeId.trim().toUpperCase() === normalizedEmpId &&
+        q.queueStatus !== 'OFFLINE',
+    );
+    if (pausedOrFrozen && pausedOrFrozen.queueStatus === 'PAUSED') {
+      pausedOrFrozen.queueStatus = 'WAITING';
+      pausedOrFrozen.updatedAt = wib.isoWib;
+      targetEntry = pausedOrFrozen;
+    } else if (pausedOrFrozen && pausedOrFrozen.queueStatus === 'FROZEN') {
       return {
         ok: false,
         db,
-        code: 'NOT_FIRST_IN_QUEUE',
-        error: `Sesuai aturan FIFO, giliran pertama saat ini adalah ${firstEligible.smtName} (#${firstEligible.queueNumber}).`,
+        code: 'STORE_CLOSING',
+        error: `Antrian sedang dibekukan setelah pukul ${db.settings.closingTimeWib} WIB.`,
       };
-    }
-    const found = waiting.find((w) => w.employeeId === params.employeeId);
-    if (!found) {
+    } else if (!pausedOrFrozen) {
+      const smtRecord = db.smtMaster.find(
+        (s) => s.employeeId.trim().toUpperCase() === normalizedEmpId && s.activeStatus === 'ACTIVE',
+      );
+      if (!smtRecord) {
+        return {
+          ok: false,
+          db,
+          code: 'SMT_NOT_FOUND',
+          error: 'SMT aktif tidak ditemukan di SMT_MASTER.',
+        };
+      }
+      const maxQueueNum = db.dailyQueue
+        .filter((q) => q.date === db.settings.operationalDate)
+        .reduce((max, q) => Math.max(max, q.queueNumber), 0);
+      if (db.nextQueueSequence <= maxQueueNum) {
+        db.nextQueueSequence = maxQueueNum + 1;
+      }
+      const seq = db.nextQueueSequence++;
+      const newEntry: DailyQueueEntry = {
+        queueId: makeDailyQueueId(db.settings.operationalDate, smtRecord.employeeId),
+        date: db.settings.operationalDate,
+        employeeId: smtRecord.employeeId.trim().toUpperCase(),
+        smtName: smtRecord.smtName,
+        queueNumber: seq,
+        queueStatus: 'WAITING',
+        createdAt: wib.isoWib,
+        updatedAt: wib.isoWib,
+      };
+      db.dailyQueue.push(newEntry);
+      targetEntry = newEntry;
+    } else {
       return {
         ok: false,
         db,
@@ -539,7 +571,9 @@ export function startBuddySession(
         error: 'SMT tidak ditemukan dalam daftar antrian WAITING hari ini.',
       };
     }
-    targetEntry = found;
+  }
+
+  if (waiting[0] && waiting[0].employeeId !== targetEntry.employeeId && params.allowAdminOverride) {
     isOverride = true;
   }
 

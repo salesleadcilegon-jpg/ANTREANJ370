@@ -7,7 +7,7 @@ import type {
 import { calculateCrPercent, getWeeklyWindowBounds } from './weeklyInsights';
 import { formatDurationSeconds, formatIdr } from './wibTime';
 
-export const SPOTLIGHT_DURATION_SECONDS = 90;
+export const SPOTLIGHT_DURATION_SECONDS = 60;
 
 export interface DoughnutDatum {
   name: string;

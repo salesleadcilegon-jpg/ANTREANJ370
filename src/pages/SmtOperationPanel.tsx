@@ -403,8 +403,10 @@ export function SmtOperationPanel({
                         : isFirstInQueue
                           ? 'GILIRAN #1 — SIAP'
                           : queueIndex > 0
-                            ? `ANTRIAN #${queueIndex + 1}`
-                            : 'BELUM TERDAFTAR'}
+                            ? `SIAP BUDDY (ANTRIAN #${queueIndex + 1})`
+                            : isStoreOpen
+                              ? 'SIAP BUDDY DI FLOOR'
+                              : 'DITUTUP'}
                 </div>
               </div>
             </div>
@@ -534,15 +536,14 @@ export function SmtOperationPanel({
                     loading={busyAction === 'START'}
                     disabled={
                       !isStoreOpen ||
-                      !isFirstInQueue ||
                       !nextAvailableSlot ||
-                      queueEntry?.queueStatus !== 'WAITING'
+                      queueEntry?.queueStatus === 'FROZEN'
                     }
                     onClick={handleStartBuddy}
                     icon={<Play className="w-5 h-5" />}
                     className="w-full sm:w-auto"
                   >
-                    SEDANG BUDDY
+                    {busyAction === 'START' ? 'Memproses Sesi Buddy...' : 'SEDANG BUDDY'}
                   </Button3D>
 
                   {queueEntry?.queueStatus === 'WAITING' && (
@@ -572,16 +573,24 @@ export function SmtOperationPanel({
                   )}
                 </div>
 
-                {!isFirstInQueue && queueEntry?.queueStatus === 'WAITING' && (
+                {busyAction && (
+                  <div className="space-y-1.5">
+                    <div className="h-1.5 w-full rounded-full bg-[#233A2B]/12 overflow-hidden">
+                      <div className="h-full w-2/3 rounded-full bg-[#FF3B1A] animate-pulse" />
+                    </div>
+                    <p className="text-[11px] font-semibold text-[#233A2B]/75">
+                      Menyimpan perubahan ke server... Mohon tunggu sebentar.
+                    </p>
+                  </div>
+                )}
+
+                {isStoreOpen && nextAvailableSlot && queueEntry?.queueStatus !== 'FROZEN' && (
                   <p className="text-xs text-[#233A2B]/75">
-                    Tombol SEDANG BUDDY hanya aktif untuk SMT urutan #1 sesuai aturan antrian FIFO global. Giliran saat ini:{' '}
-                    <span className="text-[#FF3B1A] font-bold">
-                      {snapshot.waitingQueue[0]?.smtName}
-                    </span>
-                    .
+                    Mode fleksibel aktif: Anda bisa langsung menekan <strong>SEDANG BUDDY</strong> kapan pun melayani customer di floor (slot tersedia:{' '}
+                    <span className="text-[#FF3B1A] font-bold">{nextAvailableSlot}</span>).
                   </p>
                 )}
-                {isFirstInQueue && !nextAvailableSlot && isStoreOpen && (
+                {!nextAvailableSlot && isStoreOpen && (
                   <p className="text-xs font-semibold text-[#FF3B1A]">
                     Semua 3 slot standby (L1-A, L1-B, L2-A) sedang terisi. Menunggu salah satu sesi selesai.
                   </p>
@@ -769,8 +778,21 @@ export function SmtOperationPanel({
                       icon={<XCircle className="w-5 h-5" />}
                       className="w-full sm:w-auto"
                     >
-                      SIMPAN PENDING / TIDAK TRANSAKSI
+                      {busyAction === 'NO_TRANSACTION'
+                        ? 'Menyimpan Data...'
+                        : 'SIMPAN PENDING / TIDAK TRANSAKSI'}
                     </Button3D>
+                  </div>
+                )}
+
+                {busyAction && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="h-1.5 w-full rounded-full bg-[#233A2B]/12 overflow-hidden">
+                      <div className="h-full w-3/4 rounded-full bg-[#FF3B1A] animate-pulse" />
+                    </div>
+                    <p className="text-[11px] font-semibold text-[#233A2B]/75">
+                      Menyimpan data transaksi ke server &amp; Google Sheets...
+                    </p>
                   </div>
                 )}
               </div>

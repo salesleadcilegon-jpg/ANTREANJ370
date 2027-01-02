@@ -32,6 +32,7 @@ interface StoreGeofenceInfo {
 
 interface AuthModalProps {
   open: boolean;
+  appName?: string;
   smtList: SmtMasterRecord[];
   storeSettings?: StoreGeofenceInfo;
   currentUser: AuthSessionUser;
@@ -82,6 +83,7 @@ interface GpsReading {
 
 export function AuthModal({
   open,
+  appName = 'ANTREAN INFORMA CILEGON',
   smtList,
   storeSettings,
   currentUser,
@@ -302,7 +304,7 @@ export function AuthModal({
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 id="auth-modal-title" className="text-xl font-bold text-[#233A2B]">
-              Akses Sistem BUDDY QUEUE
+              Akses {appName}
             </h2>
             <p className="text-xs text-[#233A2B]/65 mt-0.5">
               Aktif saat ini: {currentUser.displayName} ({currentUser.role})

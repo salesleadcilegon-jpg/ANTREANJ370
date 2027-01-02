@@ -48,10 +48,11 @@ export interface SignedTokenPayload extends AuthSessionUser {
 
 export function signAuthToken(user: AuthSessionUser): string {
   const now = Math.floor(Date.now() / 1000);
+  const ttlSeconds = user.role === 'SMT' ? 60 * 60 * 24 * 30 : 60 * 60 * 16; // 30 days for SMT 1x login, 16h for Admin/Display
   const payload: SignedTokenPayload = {
     ...user,
     iat: now,
-    exp: now + 60 * 60 * 16, // 16h shift
+    exp: now + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sig = crypto

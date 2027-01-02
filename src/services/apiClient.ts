@@ -5,7 +5,7 @@ import type {
   StandbySlotConfig,
 } from '../types/buddyQueue';
 
-import { getWibParts, isPastClosingWib } from '../utils/wibTime';
+import { getWibParts } from '../utils/wibTime';
 
 const SMT_SESSION_STORAGE_KEY = 'buddy_queue_smt_session_v1';
 const DAILY_SNAPSHOT_CACHE_KEY = 'buddy_queue_daily_snapshot_v1';
@@ -44,21 +44,18 @@ export function saveStoredSmtSession(
   }
 }
 
-export function loadStoredSmtSession(closingTimeWib = '22:10'): StoredSmtSession | null {
+export function loadStoredSmtSession(_closingTimeWib = '22:10'): StoredSmtSession | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(SMT_SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredSmtSession;
-    const now = new Date();
-    const wib = getWibParts(now);
     if (
       !parsed ||
       !parsed.token ||
       !parsed.user ||
       parsed.user.role !== 'SMT' ||
-      parsed.operationalDate !== wib.date ||
-      isPastClosingWib(now, closingTimeWib)
+      !parsed.user.employeeId
     ) {
       window.localStorage.removeItem(SMT_SESSION_STORAGE_KEY);
       return null;
@@ -513,3 +510,23 @@ export async function apiTestGasSync(gasUrl: string, secret?: string): Promise<{
     body: JSON.stringify({ gasUrl, secret }),
   });
 }
+
+export interface AlishaChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
+}
+
+export async function apiAskAlisha(params: {
+  question: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+}): Promise<{ ok: boolean; reply: string; model: string; contextDate: string }> {
+  return apiFetch<{ ok: boolean; reply: string; model: string; contextDate: string }>(
+    '/api/alisha/chat',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  );
+}
+

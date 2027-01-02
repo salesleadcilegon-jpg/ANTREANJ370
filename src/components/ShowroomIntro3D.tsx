@@ -232,7 +232,7 @@ export function ShowroomIntro3D({ snapshot, onComplete }: ShowroomIntro3DProps) 
                 Sales Marketing Team Showcase
               </div>
               <h1 className="text-4xl sm:text-6xl md:text-7xl font-display font-extrabold tracking-tight text-[#EADBBF] leading-[0.95]">
-                BUDDY QUEUE
+                {snapshot?.reminderAccount?.storeName?.trim() || 'ANTREAN INFORMA CILEGON'}
               </h1>
               <div className="w-20 h-[2px] bg-[#FF3B1A] mx-auto" />
               <p className="text-xs sm:text-sm tracking-[0.26em] uppercase text-[#EADBBF]/75 font-medium">
